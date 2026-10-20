@@ -841,7 +841,7 @@ function setAllSeries(on){
 function redrawCharts(){
   const p = lastP;
   if (!p) return;
-  drawChart($('mainChart'), p, 'L-D curve', 0, null, 0, null);
+  drawChart($('mainChart'), p, 'L-D curve', null, null, 0, null);
   const lz = zoomWindows.ld || {x0: p.zoom.x_min, x1: p.zoom.x_max,
                                 y0: p.zoom.y_min, y1: p.zoom.y_max};
   drawChart($('zoomChart'), p, 'L-D curve (zoom)', lz.x0, lz.x1, lz.y0, lz.y1);
@@ -852,7 +852,7 @@ function redrawCharts(){
   $('stiffZoomCtl').hidden = !hasStiff;
   if (hasStiff){
     const label = p.stiffness.method === 'tangent' ? '切线刚度' : '割线刚度';
-    drawChart($('stiffChart'), p, `Stiffness curve（${label}）`, 0, null, 0, null, 'stiff');
+    drawChart($('stiffChart'), p, `Stiffness curve（${label}）`, null, null, 0, null, 'stiff');
     const sz = zoomWindows.stiff || {x0: p.stiffness.zoom[0], x1: p.stiffness.zoom[1],
                                      y0: p.stiffness.zoom[2], y1: p.stiffness.zoom[3]};
     drawChart($('stiffZoomChart'), p, `Stiffness curve (zoom)（${label}）`,
@@ -898,7 +898,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const xs = series.flatMap(s=>s.points.map(pt=>pt[0]));
   const ys = series.flatMap(s=>s.points.map(pt=>pt[1]));
   if (!xs.length){ svg.innerHTML = ''; return; }
-  let x0 = xmin !== null ? xmin : 0;
+  let x0 = xmin !== null ? xmin : Math.floor(Math.min(...xs));
   let x1 = xmax !== null ? xmax : Math.max(120, Math.ceil(Math.max(...xs)/10)*10);
   let y0 = ymin !== null ? ymin : 0;
   let y1 = ymax !== null ? ymax
