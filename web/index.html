@@ -210,7 +210,7 @@
 
 <script>
 const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0'];
-let pickedFile = null, lastPayload = null;
+let pickedFile = null, lastPayload = null, clipSeq = 0;
 
 const $ = id => document.getElementById(id);
 
@@ -649,6 +649,8 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const W = 900, H = +svg.getAttribute('viewBox').split(' ')[3];
   const m = {l:70, r:20, t:40, b:48};
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const clipId = 'plotclip' + (++clipSeq);
+  let body = '';
 
   const series = p.groups.map(g => ({
     legend: g.legend,
@@ -689,21 +691,26 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
       const sp = p.spec[no-1];
       const lo = [sp.h - sp.h_tol, sp.f - sp.f_tol];
       const hi = [sp.h + sp.h_tol, sp.f + sp.f_tol];
-      s += `<line x1="${X(lo[0])}" y1="${Y(lo[1])}" x2="${X(hi[0])}" y2="${Y(hi[1])}"
+      body += `<line x1="${X(lo[0])}" y1="${Y(lo[1])}" x2="${X(hi[0])}" y2="${Y(hi[1])}"
              stroke="#98a2b3" stroke-width="1" stroke-dasharray="3 3"/>`;
     }
     for (const [no,h,f] of p.limits){
-      s += `<circle cx="${X(h)}" cy="${Y(f)}" r="4.2" fill="#000"/>`;
+      body += `<circle cx="${X(h)}" cy="${Y(f)}" r="4.2" fill="#000"/>`;
     }
   }
 
-  // curves, clipped to the view
+  // curves, clipped to the plot frame
   series.forEach((ser,i)=>{
     const color = SPEC_COLORS[i % SPEC_COLORS.length];
     const d = ser.points.map(([h,f]) => `${X(h).toFixed(1)},${Y(f).toFixed(1)}`).join(' ');
-    s += `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2"
+    body += `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2"
            vector-effect="non-scaling-stroke"/>`;
   });
+
+  // everything that belongs to the data is clipped to the axes rectangle,
+  // otherwise points outside the zoom window draw over the margins
+  s += `<defs><clipPath id="${clipId}"><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></clipPath></defs>`;
+  s += `<g clip-path="url(#${clipId})">${body}</g>`;
 
   // legend inside the plot, upper right
   let ly = m.t + 14;
