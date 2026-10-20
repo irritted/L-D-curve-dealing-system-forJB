@@ -133,15 +133,19 @@
         <label>自由高度 H0（mm）</label>
         <input id="h0" type="number" step="0.01" placeholder="例如 103">
       </div>
+      <div class="field">
+        <label>图表横坐标</label>
+        <div style="display:flex;gap:16px;padding-top:9px">
+          <label style="cursor:pointer"><input type="radio" name="axisMode" value="remaining" checked> 剩余高度</label>
+          <label style="cursor:pointer"><input type="radio" name="axisMode" value="displacement"> 位移</label>
+        </div>
+      </div>
     </div>
     <div style="margin-top:16px">
-      <div class="muted" style="margin-bottom:8px">
-        Spec 控制点：<b>H</b> = 剩余高度，<b>F</b> = 力值；公差可留空（按精确值处理）。<br>
-        同一行<b>只能填一种公差</b>：要么给力公差（该高度上的力值范围），要么给剩余高度公差（该力值下的高度范围）。
-      </div>
+      <div class="muted" id="specHint" style="margin-bottom:8px"></div>
       <table id="specTable">
         <thead>
-          <tr><th style="width:50px">No.</th><th>H (mm)</th><th>H 公差 ±</th>
+          <tr><th style="width:50px">No.</th><th id="thH">H (mm)</th><th>H 公差 ±</th>
               <th>F (N)</th><th>F 公差 ±</th><th style="width:70px"></th></tr>
         </thead>
         <tbody></tbody>
@@ -265,6 +269,28 @@ function readSpec(){  const rows = [...$('specTable').querySelectorAll('tbody tr
   if (!spec.length) throw new Error('至少填一个 Spec 控制点');
   return spec;
 }
+
+// ---- axis mode (remaining height / displacement) ----
+function axisMode(){
+  const m = document.querySelector('input[name="axisMode"]:checked');
+  return m ? m.value : 'remaining';
+}
+
+function updateAxisUI(){
+  const disp = axisMode() === 'displacement';
+  $('thH').textContent = disp ? 'D (mm)' : 'H (mm)';
+  const ths = document.querySelectorAll('#specTable thead th');
+  if (ths[2]) ths[2].textContent = disp ? 'D 公差 ±' : 'H 公差 ±';
+  $('specHint').innerHTML = disp
+    ? 'Spec 控制点：<b>D</b> = 位移，<b>F</b> = 力值；公差可留空（按精确值处理）。<br>' +
+      '同一行<b>只能填一种公差</b>：要么给力公差（该位移处的力值范围），要么给位移公差（该力值下的位移范围）。'
+    : 'Spec 控制点：<b>H</b> = 剩余高度，<b>F</b> = 力值；公差可留空（按精确值处理）。<br>' +
+      '同一行<b>只能填一种公差</b>：要么给力公差（该高度上的力值范围），要么给剩余高度公差（该力值下的高度范围）。';
+}
+
+document.querySelectorAll('input[name="axisMode"]').forEach(el =>
+  el.addEventListener('change', updateAxisUI));
+updateAxisUI();
 
 // ---- stiffness options ----
 $('stiffEnabled').addEventListener('change', e => {
@@ -504,6 +530,7 @@ $('generate').addEventListener('click', async ()=>{
   catch(e){ return showError(e.message); }
   if (!pickedFile) return showError('请先选择原始 Excel');
   const stiffness = readStiffness();
+  const axis = axisMode();
 
   // 参数与已存项目不一致（或还没存过）时，先问要不要存成项目
   if (isDirty()){
@@ -546,7 +573,7 @@ $('generate').addEventListener('click', async ()=>{
     const res = await fetch('/api/generate', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({filename:pickedFile.name, data:b64, h0:Number(h0),
-                            spec, stiffness})
+                            spec, stiffness, axis})
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || '生成失败');
@@ -594,8 +621,10 @@ function renderResult(out){
     <span class="chip" style="background:${bad?'#fdecea':'#e7f6ee'};color:${bad?'#b42318':'#0f7b3e'}">
       判定 ${bad ? bad + ' 处不合格' : '全部合格'}</span>`;
 
-  let html = '<table><thead><tr><th>样件</th><th>控制点</th><th>H (mm)</th>' +
-             '<th>F 规格</th><th>曲线力值</th><th>剩余高度判断</th><th>判定</th></tr></thead><tbody>';
+  const xHead = (p.axis === 'displacement') ? 'D (mm)' : 'H (mm)';
+  const xJudge = (p.axis === 'displacement') ? '位移判断' : '剩余高度判断';
+  let html = '<table><thead><tr><th>样件</th><th>控制点</th><th>' + xHead + '</th>' +
+             '<th>F 规格</th><th>曲线力值</th><th>' + xJudge + '</th><th>判定</th></tr></thead><tbody>';
   for (const g of p.groups){
     const rs = p.results[g.name];
     rs.forEach((r,i)=>{
@@ -744,7 +773,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
     s += `<text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#667085">${Math.round(v)}</text>`;
   }
   s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="none" stroke="#c3ccd8"/>`;
-  s += `<text x="${m.l+iw/2}" y="${H-10}" text-anchor="middle" font-size="12" fill="#344054">Remaining height (mm)</text>`;
+  s += `<text x="${m.l+iw/2}" y="${H-10}" text-anchor="middle" font-size="12" fill="#344054">${p.x_label || 'Remaining height (mm)'}</text>`;
   s += `<text transform="translate(18 ${m.t+ih/2}) rotate(-90)" text-anchor="middle" font-size="12" fill="#344054">${isStiff ? 'Stiffness (N/mm)' : 'Load (N)'}</text>`;
 
   if (!isStiff){

@@ -263,6 +263,7 @@ class Handler(BaseHTTPRequestHandler):
             h0 = float(req.get("h0"))
             spec = req.get("spec") or []
             stiffness = req.get("stiffness") or None
+            axis = req.get("axis") or "remaining"
         except Exception as exc:  # noqa: BLE001
             return self._json(400, {"ok": False, "error": f"请求格式不对：{exc}"})
 
@@ -280,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             out_name = os.path.splitext(os.path.basename(name))[0] + "-剩余高度.xlsx"
             dst = os.path.join(workdir, out_name)
             rc = get_core()          # imported lazily so the page opens instantly
-            payload = rc.build_report(src, dst, h0, spec, stiffness=stiffness)
+            payload = rc.build_report(src, dst, h0, spec, stiffness=stiffness, axis=axis)
             token = uuid.uuid4().hex
             with open(dst, "rb") as fh:
                 PENDING[token] = dict(name=out_name, data=fh.read(), time=time.time())

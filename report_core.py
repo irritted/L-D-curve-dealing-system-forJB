@@ -79,21 +79,34 @@ def stiffness_values(xs, fs, method):
     return out
 
 
-def stiffness_zoom(curves, h0, threshold=200.0, sustain=3):
-    """Window from the free height down to where stiffness passes the threshold."""
+def stiffness_zoom(curves, h0, axis="remaining", threshold=200.0, sustain=3):
+    """Stiffness zoom window, in the units of the chart x axis.
+
+    remaining height: from the free height down to where stiffness passes the
+    threshold; displacement: from 0 up to the same crossing.
+    """
     crossing = None
     for data in curves:
-        pts = [(h, k) for h, k in data if k is not None]
+        pts = [(x, k) for x, k in data if k is not None]
+        pts.sort(key=lambda t: -t[0] if axis == "remaining" else t[0])
         for i in range(len(pts) - sustain):
             if all(pts[j][1] >= threshold for j in range(i, i + sustain)):
-                h = pts[i][0]
-                crossing = h if crossing is None else min(crossing, h)
+                x = pts[i][0]
+                if crossing is None:
+                    crossing = x
+                elif axis == "remaining":
+                    crossing = min(crossing, x)
+                else:
+                    crossing = max(crossing, x)
                 break
     if crossing is None:
         return None
-    x_min = math.floor(crossing)
-    x_max = math.ceil(h0)
-    top = [k for data in curves for h, k in data if k is not None and h >= x_min]
+    if axis == "remaining":
+        x_min, x_max = math.floor(crossing), math.ceil(h0)
+        top = [k for data in curves for x, k in data if k is not None and x >= x_min]
+    else:
+        x_min, x_max = 0.0, float(math.ceil(crossing))
+        top = [k for data in curves for x, k in data if k is not None and x <= x_max]
     y_max = max(top) if top else threshold
     y_max = max(250.0, math.ceil(y_max / 50.0) * 50.0)
     return (x_min, x_max, 0.0, y_max)
@@ -360,13 +373,13 @@ def copy_style(frm, to):
     to.protection = copy(frm.protection)
 
 
-def curve_points(ws, group, first_row):
+def curve_points(ws, group, first_row, x_key="rem"):
     pts = []
     for r in range(first_row, ws.max_row + 1):
-        h = ws.cell(row=r, column=group["rem"]).value
+        x = ws.cell(row=r, column=group[x_key]).value
         f = ws.cell(row=r, column=group["load"]).value
-        if isinstance(h, (int, float)) and isinstance(f, (int, float)):
-            pts.append((float(h), float(f)))
+        if isinstance(x, (int, float)) and isinstance(f, (int, float)):
+            pts.append((float(x), float(f)))
     pts.sort(key=lambda t: t[0])
     return pts
 
@@ -467,14 +480,15 @@ def spec_series(ws, first, last, h_col, f_col):
 
 
 def make_chart(title, groups, ws, stats, bounds, plot_layout,
-               y_title="Load (N)", y_col="load", spec=None):
+               y_title="Load (N)", y_col="load", spec=None,
+               x_key="rem", x_label="Remaining height (mm)"):
     charts = []
     for i, g in enumerate(groups):
         first, last = stats[g["title"]][0], stats[g["title"]][1]
         grp = ScatterChart()
         grp.scatterStyle = "lineMarker"
         ser = Series(Reference(ws, min_col=g[y_col], min_row=first, max_row=last),
-                     Reference(ws, min_col=g["rem"], min_row=first, max_row=last),
+                     Reference(ws, min_col=g[x_key], min_row=first, max_row=last),
                      title=g["legend"])
         ser.smooth = True
         ser.marker = Marker(symbol="none")
@@ -496,7 +510,7 @@ def make_chart(title, groups, ws, stats, bounds, plot_layout,
     chart.title.overlay = True
     chart.style = 13
     chart.layout = Layout(manualLayout=ManualLayout(**plot_layout))
-    chart.x_axis.title = "Remaining height (mm)"
+    chart.x_axis.title = x_label
     chart.y_axis.title = y_title
     for ax, pos, lo, hi, unit in ((chart.x_axis, "b", *bounds[0]),
                                   (chart.y_axis, "l", *bounds[1])):
@@ -519,11 +533,17 @@ def make_chart(title, groups, ws, stats, bounds, plot_layout,
 
 
 def build_report(src_path, dst_path, h0, spec, sheet=None,
-                 title="L-D curve", zoom=None, stiffness=None):
-    """Build the report workbook and return the evaluation payload."""
+                 title="L-D curve", zoom=None, stiffness=None, axis="remaining"):
+    """Build the report workbook and return the evaluation payload.
+
+    axis="remaining" plots against the remaining height (H0 - displacement);
+    axis="displacement" plots against the raw displacement. Spec values are
+    read in the same units as the chosen axis.
+    """
     h0 = float(h0)
     if not h0 > 0:
         raise ReportError("自由高度必须大于 0")
+    axis = "displacement" if axis == "displacement" else "remaining"
     spec = normalise_spec(spec)
     zoom = dict(zoom or DEFAULT_ZOOM)
     if stiffness:
@@ -533,6 +553,10 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         stiffness = {"method": method}
     else:
         stiffness = None
+
+    x_key = "rem" if axis == "remaining" else "pos"
+    x_label = "Remaining height (mm)" if axis == "remaining" else "Displacement (mm)"
+    x_header = "H (mm)" if axis == "remaining" else "D (mm)"
 
     wb = load_workbook(src_path, data_only=False)
     ws, groups = pick_data_sheet(wb, sheet)
@@ -587,7 +611,8 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                 cell = ws.cell(row=r, column=g["stiff"])
                 cell.value = round(k, 2) if k is not None else None
                 cell.number_format = NUMFMT
-            curves.append([(round(h0 - x, 2), k) for x, k in zip(xs, ks)])
+            curves.append([(round(h0 - x, 2) if axis == "remaining" else round(x, 2), k)
+                           for x, k in zip(xs, ks)])
 
         stats[g["title"]] = (row_vals[0][0], row_vals[-1][0], len(row_vals))
 
@@ -598,7 +623,7 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     title_cell.font = Font(bold=True, size=12)
     title_cell.alignment = Alignment(horizontal="left", vertical="center")
 
-    for i, text in enumerate(("No.", "H (mm)", "F (N)")):
+    for i, text in enumerate(("No.", x_header, "F (N)")):
         cell = ws.cell(row=2, column=start_col + i, value=text)
         cell.font = Font(bold=True)
         cell.fill = HDR_FILL
@@ -629,36 +654,52 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     col0 = start_col - 1
 
     main_bounds = ((0, None, None), (0, None, None))
-    zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
-                   (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
+    if axis == "remaining":
+        zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
+                       (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
+    else:
+        zx0 = max(0.0, h0 - zoom["x_max"])
+        zx1 = max(zx0 + 1.0, h0 - zoom["x_min"])
+        zoom_bounds = ((zx0, zx1, zoom.get("x_major")),
+                       (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
+    zoom_out = {"x_min": zoom_bounds[0][0], "x_max": zoom_bounds[0][1],
+                "x_major": zoom_bounds[0][2], "y_min": zoom["y_min"],
+                "y_max": zoom["y_max"], "y_major": zoom.get("y_major")}
 
     ws.add_chart(make_chart(title, groups, ws, stats, main_bounds, PLOT_LAYOUT,
-                            spec=((spec_first, spec_last), spec_cols)),
+                            spec=((spec_first, spec_last), spec_cols),
+                            x_key=x_key, x_label=x_label),
                  OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0),
                                ext=XDRPositiveSize2D(cx=8640000, cy=4680000)))
     ws.add_chart(make_chart(f"{title} (zoom)", groups, ws, stats, zoom_bounds,
                             ZOOM_LAYOUT,
-                            spec=((spec_first, spec_last), spec_cols)),
+                            spec=((spec_first, spec_last), spec_cols),
+                            x_key=x_key, x_label=x_label),
                  OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0 + 27),
                                ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
 
     stiff_info = None
     if stiffness:
-        z = stiffness_zoom(curves, h0)
+        z = stiffness_zoom(curves, h0, axis=axis)
         if z is None:
-            lo = min((h for c in curves for h, k in c if k is not None), default=0)
-            z = (math.floor(lo), math.ceil(h0), 0.0, 300.0)
+            lo = min((x for c in curves for x, k in c if k is not None), default=0)
+            if axis == "remaining":
+                z = (math.floor(lo), math.ceil(h0), 0.0, 300.0)
+            else:
+                z = (0.0, math.ceil(max(lo, 1.0)), 0.0, 300.0)
         x_min, x_max, y_min, y_max = z
         base = chart_row0 + 27 + 21
         ws.add_chart(make_chart("Stiffness curve", groups, ws, stats,
                                 main_bounds, PLOT_LAYOUT,
-                                y_title="Stiffness (N/mm)", y_col="stiff"),
+                                y_title="Stiffness (N/mm)", y_col="stiff",
+                                x_key=x_key, x_label=x_label),
                      OneCellAnchor(_from=AnchorMarker(col=col0, row=base),
                                    ext=XDRPositiveSize2D(cx=8640000, cy=4680000)))
         ws.add_chart(make_chart("Stiffness curve (zoom)", groups, ws, stats,
                                 ((x_min, x_max, 5), (y_min, y_max, 50)),
                                 ZOOM_LAYOUT,
-                                y_title="Stiffness (N/mm)", y_col="stiff"),
+                                y_title="Stiffness (N/mm)", y_col="stiff",
+                                x_key=x_key, x_label=x_label),
                      OneCellAnchor(_from=AnchorMarker(col=col0, row=base + 27),
                                    ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
         stiff_info = {"method": stiffness["method"],
@@ -694,17 +735,17 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         problems.append(f"图表数量异常：{chart_count}（应为 {expected}）")
 
     # payload for the UI
-    payload = dict(groups=[], spec=spec, results={}, zoom=zoom,
+    payload = dict(groups=[], spec=spec, results={}, zoom=zoom_out,
                    h0=h0, limits=limits, problems=problems, sheet=sheet_name,
-                   stiffness=stiff_info)
+                   stiffness=stiff_info, axis=axis, x_label=x_label)
     for g in groups:
-        pts = curve_points(ws, g, g["first_row"])
+        pts = curve_points(ws, g, g["first_row"], x_key)
         step = max(1, len(pts) // 500)
         payload["groups"].append(dict(
             name=g["title"],
             legend=g["legend"],
             points=len(pts),
-            curve=[[round(h, 2), round(f, 2)] for h, f in pts[::step]] +
+            curve=[[round(x, 2), round(f, 2)] for x, f in pts[::step]] +
                   ([[round(pts[-1][0], 2), round(pts[-1][1], 2)]]
                    if step > 1 else []),
             max_disp=round(max(p[0] for p in pts), 2),
