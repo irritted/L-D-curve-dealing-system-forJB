@@ -143,6 +143,26 @@
         <button class="btn" id="addRow" type="button">+ 增加控制点</button>
       </div>
     </div>
+
+    <div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600;cursor:pointer">
+        <input type="checkbox" id="stiffEnabled">
+        同时输出刚度曲线（Stiffness 列 + 刚度图，仅作参考，不参与 Spec 判定）
+      </label>
+      <div id="stiffOptions" style="margin-top:10px;display:none">
+        <label style="margin-right:18px;cursor:pointer">
+          <input type="radio" name="stiffMethod" value="tangent" checked> 切线刚度
+        </label>
+        <label style="cursor:pointer">
+          <input type="radio" name="stiffMethod" value="secant"> 割线刚度
+        </label>
+        <div class="muted" style="margin-top:8px;line-height:1.8">
+          <b>切线刚度</b>：K = (F[i+5] − F[i]) ÷ (位移[i+5] − 位移[i])。
+          用相距 5 个采样点（约 0.5 mm）的两点求平均斜率，抑制逐点差商的噪声；单位 N/mm，末尾 5 行留空。<br>
+          <b>割线刚度</b>：K = 力值 ÷ 位移（相对原点）。每个点用自己的力值除以位移，单位 N/mm，位移为 0 的点留空。
+        </div>
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -205,8 +225,7 @@ function renumber(){
     tr.querySelector('.no').textContent = i+1;
   });
 }
-function readSpec(){
-  const rows = [...$('specTable').querySelectorAll('tbody tr')];
+function readSpec(){  const rows = [...$('specTable').querySelectorAll('tbody tr')];
   const spec = [];
   for (const tr of rows){
     const h = tr.querySelector('.h').value, f = tr.querySelector('.f').value;
@@ -224,6 +243,17 @@ function readSpec(){
   }
   if (!spec.length) throw new Error('至少填一个 Spec 控制点');
   return spec;
+}
+
+// ---- stiffness options ----
+$('stiffEnabled').addEventListener('change', e => {
+  $('stiffOptions').style.display = e.target.checked ? 'block' : 'none';
+});
+
+function readStiffness(){
+  if (!$('stiffEnabled').checked) return null;
+  const m = document.querySelector('input[name="stiffMethod"]:checked');
+  return {method: m ? m.value : 'tangent'};
 }
 
 // ---- projects (H0 + Spec presets) ----
@@ -452,6 +482,7 @@ $('generate').addEventListener('click', async ()=>{
   try { const p = paramsNow(); h0 = p.h0; spec = p.spec; }
   catch(e){ return showError(e.message); }
   if (!pickedFile) return showError('请先选择原始 Excel');
+  const stiffness = readStiffness();
 
   // 参数与已存项目不一致（或还没存过）时，先问要不要存成项目
   if (isDirty()){
@@ -493,7 +524,8 @@ $('generate').addEventListener('click', async ()=>{
     const b64 = toBase64(buf);
     const res = await fetch('/api/generate', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({filename:pickedFile.name, data:b64, h0:Number(h0), spec})
+      body: JSON.stringify({filename:pickedFile.name, data:b64, h0:Number(h0),
+                            spec, stiffness})
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || '生成失败');
@@ -537,6 +569,7 @@ function renderResult(out){
     <span class="chip">H0 = ${p.h0} mm</span>
     <span class="chip">${p.spec.length} 个控制点</span>
     ${p.sheet ? `<span class="chip">工作表：${p.sheet}</span>` : ''}
+    ${p.stiffness ? `<span class="chip">刚度：${p.stiffness.method === 'tangent' ? '切线' : '割线'}</span>` : ''}
     <span class="chip" style="background:${bad?'#fdecea':'#e7f6ee'};color:${bad?'#b42318':'#0f7b3e'}">
       判定 ${bad ? bad + ' 处不合格' : '全部合格'}</span>`;
 

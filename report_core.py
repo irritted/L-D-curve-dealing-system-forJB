@@ -9,6 +9,7 @@ evaluation data the web UI needs.
 
 The workbook never carries Pass/Fail: the verdict is returned to the caller.
 """
+import math
 import os
 from copy import copy
 
@@ -17,6 +18,7 @@ from openpyxl.chart import Reference, ScatterChart, Series
 from openpyxl.chart.layout import Layout, ManualLayout
 from openpyxl.chart.marker import Marker
 from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.comments import Comment
 from openpyxl.drawing.line import LineProperties
 from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
 from openpyxl.drawing.xdr import XDRPositiveSize2D
@@ -37,6 +39,82 @@ BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 HDR_FILL = PatternFill("solid", fgColor="DDEBF7")
 CENTER = Alignment(horizontal="center", vertical="center")
 DEFAULT_ZOOM = dict(x_min=40, x_max=80, x_major=10, y_min=0, y_max=1600, y_major=200)
+
+# stiffness options -----------------------------------------------------------
+STIFF_SPAN = 5
+STIFF_METHODS = ("tangent", "secant")
+STIFF_NOTES = {
+    "tangent": (
+        "切线刚度（跨 5 点差商）\n"
+        "K = (F[i+5] − F[i]) / (位移[i+5] − 位移[i])\n"
+        "• 用相距 5 个采样点（约 0.5 mm）的两点求平均斜率，抑制逐点差商的噪声\n"
+        "• 单位 N/mm\n"
+        "• 末尾 5 行没有后续点，留空"
+    ),
+    "secant": (
+        "割线刚度\n"
+        "K = 力值 / 位移（相对原点）\n"
+        "• 每个点直接用力值除以它自己的位移\n"
+        "• 单位 N/mm\n"
+        "• 位移为 0 的点无法计算，留空"
+    ),
+}
+
+
+def stiffness_values(xs, fs, method):
+    """Tangent (5-point span) or secant stiffness for one sample."""
+    if method not in STIFF_METHODS:
+        raise ReportError("刚度算法只能是 tangent 或 secant")
+    n = len(xs)
+    out = [None] * n
+    if method == "tangent":
+        for i in range(n - STIFF_SPAN):
+            dx = xs[i + STIFF_SPAN] - xs[i]
+            if dx > 1e-9:
+                out[i] = (fs[i + STIFF_SPAN] - fs[i]) / dx
+    else:
+        for i in range(n):
+            if xs[i] > 1e-9:
+                out[i] = fs[i] / xs[i]
+    return out
+
+
+def stiffness_zoom(curves, h0, threshold=200.0, sustain=3):
+    """Window from the free height down to where stiffness passes the threshold."""
+    crossing = None
+    for data in curves:
+        pts = [(h, k) for h, k in data if k is not None]
+        for i in range(len(pts) - sustain):
+            if all(pts[j][1] >= threshold for j in range(i, i + sustain)):
+                h = pts[i][0]
+                crossing = h if crossing is None else min(crossing, h)
+                break
+    if crossing is None:
+        return None
+    x_min = math.floor(crossing)
+    x_max = math.ceil(h0)
+    top = [k for data in curves for h, k in data if k is not None and h >= x_min]
+    y_max = max(top) if top else threshold
+    y_max = max(250.0, math.ceil(y_max / 50.0) * 50.0)
+    return (x_min, x_max, 0.0, y_max)
+
+
+def _make_room_for_stiffness(ws, groups):
+    """Give each group a Stiffness column right of RemainingHeight."""
+    occupied = set()
+    for g in groups:
+        occupied.update((g["pos"], g["load"], g["rem"]))
+    for g in sorted(groups, key=lambda x: -x["pos"]):
+        target = g["pos"] + 3
+        if target in occupied:
+            ws.insert_cols(target)
+            for other in groups:
+                for key in ("pos", "load", "rem", "stiff"):
+                    if key in other and other[key] >= target:
+                        other[key] += 1
+            occupied = {c + 1 if c >= target else c for c in occupied}
+        g["stiff"] = target
+        occupied.add(target)
 
 
 class ReportError(Exception):
@@ -388,13 +466,14 @@ def spec_series(ws, first, last, h_col, f_col):
     return ser
 
 
-def make_chart(title, groups, ws, stats, spec_rows, spec_cols, bounds, plot_layout):
+def make_chart(title, groups, ws, stats, bounds, plot_layout,
+               y_title="Load (N)", y_col="load", spec=None):
     charts = []
     for i, g in enumerate(groups):
         first, last = stats[g["title"]][0], stats[g["title"]][1]
         grp = ScatterChart()
         grp.scatterStyle = "lineMarker"
-        ser = Series(Reference(ws, min_col=g["load"], min_row=first, max_row=last),
+        ser = Series(Reference(ws, min_col=g[y_col], min_row=first, max_row=last),
                      Reference(ws, min_col=g["rem"], min_row=first, max_row=last),
                      title=g["legend"])
         ser.smooth = True
@@ -404,11 +483,13 @@ def make_chart(title, groups, ws, stats, spec_rows, spec_cols, bounds, plot_layo
         grp.series.append(ser)
         charts.append(grp)
 
-    grp = ScatterChart()
-    grp.scatterStyle = "marker"
-    grp.series.append(spec_series(ws, spec_rows[0], spec_rows[1],
-                                  spec_cols[0], spec_cols[1]))
-    charts.append(grp)
+    if spec:
+        spec_rows, spec_cols = spec
+        grp = ScatterChart()
+        grp.scatterStyle = "marker"
+        grp.series.append(spec_series(ws, spec_rows[0], spec_rows[1],
+                                      spec_cols[0], spec_cols[1]))
+        charts.append(grp)
 
     chart = charts[0]
     chart.title = title
@@ -416,7 +497,7 @@ def make_chart(title, groups, ws, stats, spec_rows, spec_cols, bounds, plot_layo
     chart.style = 13
     chart.layout = Layout(manualLayout=ManualLayout(**plot_layout))
     chart.x_axis.title = "Remaining height (mm)"
-    chart.y_axis.title = "Load (N)"
+    chart.y_axis.title = y_title
     for ax, pos, lo, hi, unit in ((chart.x_axis, "b", *bounds[0]),
                                   (chart.y_axis, "l", *bounds[1])):
         ax.delete = False
@@ -438,13 +519,20 @@ def make_chart(title, groups, ws, stats, spec_rows, spec_cols, bounds, plot_layo
 
 
 def build_report(src_path, dst_path, h0, spec, sheet=None,
-                 title="L-D curve", zoom=None):
+                 title="L-D curve", zoom=None, stiffness=None):
     """Build the report workbook and return the evaluation payload."""
     h0 = float(h0)
     if not h0 > 0:
         raise ReportError("自由高度必须大于 0")
     spec = normalise_spec(spec)
     zoom = dict(zoom or DEFAULT_ZOOM)
+    if stiffness:
+        method = stiffness.get("method") if isinstance(stiffness, dict) else None
+        if method not in STIFF_METHODS:
+            raise ReportError("刚度算法只能是 tangent 或 secant")
+        stiffness = {"method": method}
+    else:
+        stiffness = None
 
     wb = load_workbook(src_path, data_only=False)
     ws, groups = pick_data_sheet(wb, sheet)
@@ -454,15 +542,26 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         if other is not ws:
             wb.remove(other)
 
+    if stiffness:
+        _make_room_for_stiffness(ws, groups)
+
     stats = {}
+    curves = []
     for g in groups:
         if g["header_row"]:
             hdr = ws.cell(row=g["header_row"], column=g["rem"])
             hdr.value = "RemainingHeight"
             copy_style(ws.cell(row=g["header_row"], column=g["load"]), hdr)
             hdr.number_format = "General"
+            if stiffness:
+                shdr = ws.cell(row=g["header_row"], column=g["stiff"],
+                               value="Stiffness")
+                copy_style(ws.cell(row=g["header_row"], column=g["load"]), shdr)
+                shdr.number_format = "General"
+                shdr.comment = Comment(STIFF_NOTES[stiffness["method"]],
+                                       "JB report")
 
-        rows = []
+        row_vals, xs, fs = [], [], []
         for r in range(g["first_row"], g["last_row"] + 1):
             p = ws.cell(row=r, column=g["pos"]).value
             if not isinstance(p, (int, float)):
@@ -476,10 +575,21 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                 cell.value = val
                 copy_style(ws.cell(row=r, column=g["load"]), cell)
                 cell.number_format = NUMFMT
-            rows.append(r)
-        if not rows:
+            row_vals.append((r, p2, l2))
+            xs.append(p2)
+            fs.append(float(l2))
+        if not row_vals:
             raise ReportError(f"样件「{g['title']}」没有数值行")
-        stats[g["title"]] = (rows[0], rows[-1], len(rows))
+
+        if stiffness:
+            ks = stiffness_values(xs, fs, stiffness["method"])
+            for (r, _, _), k in zip(row_vals, ks):
+                cell = ws.cell(row=r, column=g["stiff"])
+                cell.value = round(k, 2) if k is not None else None
+                cell.number_format = NUMFMT
+            curves.append([(round(h0 - x, 2), k) for x, k in zip(xs, ks)])
+
+        stats[g["title"]] = (row_vals[0][0], row_vals[-1][0], len(row_vals))
 
     start_col = ws.max_column + 1
     ws.merge_cells(start_row=1, start_column=start_col,
@@ -522,15 +632,37 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
                    (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
 
-    ws.add_chart(make_chart(title, groups, ws, stats, (spec_first, spec_last),
-                            spec_cols, main_bounds, PLOT_LAYOUT),
+    ws.add_chart(make_chart(title, groups, ws, stats, main_bounds, PLOT_LAYOUT,
+                            spec=((spec_first, spec_last), spec_cols)),
                  OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0),
                                ext=XDRPositiveSize2D(cx=8640000, cy=4680000)))
-    ws.add_chart(make_chart(f"{title} (zoom)", groups, ws, stats,
-                            (spec_first, spec_last), spec_cols,
-                            zoom_bounds, ZOOM_LAYOUT),
+    ws.add_chart(make_chart(f"{title} (zoom)", groups, ws, stats, zoom_bounds,
+                            ZOOM_LAYOUT,
+                            spec=((spec_first, spec_last), spec_cols)),
                  OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0 + 27),
                                ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
+
+    stiff_info = None
+    if stiffness:
+        z = stiffness_zoom(curves, h0)
+        if z is None:
+            lo = min((h for c in curves for h, k in c if k is not None), default=0)
+            z = (math.floor(lo), math.ceil(h0), 0.0, 300.0)
+        x_min, x_max, y_min, y_max = z
+        base = chart_row0 + 27 + 21
+        ws.add_chart(make_chart("Stiffness curve", groups, ws, stats,
+                                main_bounds, PLOT_LAYOUT,
+                                y_title="Stiffness (N/mm)", y_col="stiff"),
+                     OneCellAnchor(_from=AnchorMarker(col=col0, row=base),
+                                   ext=XDRPositiveSize2D(cx=8640000, cy=4680000)))
+        ws.add_chart(make_chart("Stiffness curve (zoom)", groups, ws, stats,
+                                ((x_min, x_max, 5), (y_min, y_max, 50)),
+                                ZOOM_LAYOUT,
+                                y_title="Stiffness (N/mm)", y_col="stiff"),
+                     OneCellAnchor(_from=AnchorMarker(col=col0, row=base + 27),
+                                   ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
+        stiff_info = {"method": stiffness["method"],
+                      "zoom": [x_min, x_max, y_min, y_max]}
 
     wb.save(dst_path)
 
@@ -550,12 +682,14 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
             elif abs(rem - round(h0 - p, 2)) > 1e-9:
                 problems.append(f"{g['title']} r{r}: 剩余高度不等于 H0-位移")
     chart_count = len(cws._charts)
-    if chart_count != 2:
-        problems.append(f"图表数量异常：{chart_count}")
+    expected = 4 if stiffness else 2
+    if chart_count != expected:
+        problems.append(f"图表数量异常：{chart_count}（应为 {expected}）")
 
     # payload for the UI
     payload = dict(groups=[], spec=spec, results={}, zoom=zoom,
-                   h0=h0, limits=limits, problems=problems, sheet=sheet_name)
+                   h0=h0, limits=limits, problems=problems, sheet=sheet_name,
+                   stiffness=stiff_info)
     for g in groups:
         pts = curve_points(ws, g, g["first_row"])
         step = max(1, len(pts) // 500)
