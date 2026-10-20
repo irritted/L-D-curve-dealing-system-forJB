@@ -3,6 +3,9 @@ runtime/
 tmp/
 output/
 
+# 项目记录（本机保存的 H0 + Spec 预设，属于使用数据）
+data/
+
 # 日志与运行时状态
 app.log
 url.txt

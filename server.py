@@ -22,12 +22,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 TMP = os.path.join(ROOT, "tmp")
+DATA = os.path.join(ROOT, "data")
+PROJECTS_FILE = os.path.join(DATA, "projects.json")
 LOG = os.path.join(ROOT, "app.log")
 URL_FILE = os.path.join(ROOT, "url.txt")
 MAX_UPLOAD = 40 * 1024 * 1024
 PENDING = {}
 PENDING_TTL = 30 * 60
 SHUTDOWN = threading.Event()
+PROJECTS_LOCK = threading.Lock()
 
 logging.basicConfig(
     filename=LOG, level=logging.INFO,
@@ -72,6 +75,27 @@ def cleanup_pending():
     for token, item in list(PENDING.items()):
         if now - item["time"] > PENDING_TTL:
             PENDING.pop(token, None)
+
+
+# ---------------------------------------------------------------- projects --
+def load_projects():
+    with PROJECTS_LOCK:
+        try:
+            with open(PROJECTS_FILE, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return []
+    items = data.get("projects", []) if isinstance(data, dict) else []
+    return [p for p in items if isinstance(p, dict) and p.get("name")]
+
+
+def save_projects(items):
+    os.makedirs(DATA, exist_ok=True)
+    tmp = PROJECTS_FILE + ".tmp"
+    with PROJECTS_LOCK:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"projects": items}, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, PROJECTS_FILE)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,6 +143,10 @@ class Handler(BaseHTTPRequestHandler):
                 {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
         if path == "/api/ping":
             return self._json(200, {"ok": True})
+        if path == "/api/projects":
+            items = load_projects()
+            items.sort(key=lambda p: p.get("name", ""))
+            return self._json(200, {"ok": True, "projects": items})
         if path == "/favicon.ico":
             return self._send(204, b"")
         self._json(404, {"ok": False, "error": "not found"})
@@ -143,12 +171,89 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/generate":
             return self._generate(raw)
+        if path == "/api/projects/save":
+            return self._project_save(raw)
+        if path == "/api/projects/rename":
+            return self._project_rename(raw)
+        if path == "/api/projects/delete":
+            return self._project_delete(raw)
         if path == "/api/shutdown":
             SHUTDOWN.set()
             self._json(200, {"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         self._json(404, {"ok": False, "error": "not found"})
+
+    # ------------------------------------------------------------ projects --
+    def _project_save(self, raw):
+        try:
+            req = json.loads(raw.decode("utf-8"))
+            name = str(req.get("name") or "").strip()
+            h0 = float(req.get("h0"))
+            spec = req.get("spec") or []
+            overwrite = bool(req.get("overwrite"))
+        except Exception as exc:  # noqa: BLE001
+            return self._json(400, {"ok": False, "error": f"请求格式不对：{exc}"})
+        if not name:
+            return self._json(400, {"ok": False, "error": "项目名称不能为空"})
+        if len(name) > 60:
+            return self._json(400, {"ok": False, "error": "项目名称不要超过 60 个字"})
+        if h0 <= 0:
+            return self._json(400, {"ok": False, "error": "自由高度必须大于 0"})
+        if not isinstance(spec, list) or not spec:
+            return self._json(400, {"ok": False, "error": "至少需要一个 Spec 控制点"})
+
+        items = load_projects()
+        existing = next((p for p in items if p.get("name") == name), None)
+        if existing and not overwrite:
+            return self._json(409, {"ok": False, "exists": True,
+                                    "error": f"项目「{name}」已存在，要覆盖吗？"})
+        record = dict(name=name, h0=h0, spec=spec,
+                      updated=time.strftime("%Y-%m-%d %H:%M"))
+        if existing:
+            existing.update(record)
+        else:
+            items.append(record)
+        save_projects(items)
+        logging.info("project saved: %s", name)
+        return self._json(200, {"ok": True, "project": record})
+
+    def _project_rename(self, raw):
+        try:
+            req = json.loads(raw.decode("utf-8"))
+            name = str(req.get("name") or "").strip()
+            new_name = str(req.get("new_name") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            return self._json(400, {"ok": False, "error": f"请求格式不对：{exc}"})
+        if not new_name:
+            return self._json(400, {"ok": False, "error": "新名称不能为空"})
+        if len(new_name) > 60:
+            return self._json(400, {"ok": False, "error": "项目名称不要超过 60 个字"})
+        items = load_projects()
+        target = next((p for p in items if p.get("name") == name), None)
+        if not target:
+            return self._json(404, {"ok": False, "error": f"找不到项目「{name}」"})
+        if new_name != name and any(p.get("name") == new_name for p in items):
+            return self._json(409, {"ok": False, "error": f"项目「{new_name}」已存在"})
+        target["name"] = new_name
+        target["updated"] = time.strftime("%Y-%m-%d %H:%M")
+        save_projects(items)
+        logging.info("project renamed: %s -> %s", name, new_name)
+        return self._json(200, {"ok": True, "project": target})
+
+    def _project_delete(self, raw):
+        try:
+            req = json.loads(raw.decode("utf-8"))
+            name = str(req.get("name") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            return self._json(400, {"ok": False, "error": f"请求格式不对：{exc}"})
+        items = load_projects()
+        remaining = [p for p in items if p.get("name") != name]
+        if len(remaining) == len(items):
+            return self._json(404, {"ok": False, "error": f"找不到项目「{name}」"})
+        save_projects(remaining)
+        logging.info("project deleted: %s", name)
+        return self._json(200, {"ok": True})
 
     def _generate(self, raw):
         try:

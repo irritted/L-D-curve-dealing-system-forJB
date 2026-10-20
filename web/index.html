@@ -57,6 +57,19 @@
   .chartbox{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
   svg{width:100%;height:auto;display:block}
   .muted{color:var(--muted);font-size:12px}
+  select{padding:7px 9px;border:1px solid var(--line);border-radius:7px;font:inherit;
+         background:#fff;min-width:220px;max-width:100%}
+  .projbar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px}
+  .projbar .btn{padding:7px 12px}
+  .modal{position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;
+         align-items:center;justify-content:center;z-index:50;padding:20px}
+  .modal[hidden]{display:none}
+  .modal-card{background:#fff;border-radius:12px;padding:20px 22px;width:min(440px,94vw);
+              box-shadow:0 16px 48px rgba(16,24,40,.25)}
+  .modal-card h3{margin:0 0 8px;font-size:15px}
+  .modal-card p{margin:0 0 12px;color:#475467;font-size:13px;white-space:pre-wrap;line-height:1.6}
+  .modal-card input[type=text]{width:100%;margin-bottom:14px}
+  .modal-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -96,6 +109,18 @@
 
   <section class="card">
     <h2>2. 参数</h2>
+    <div class="projbar">
+      <div class="field">
+        <label>项目（一套保存好的 H0 + Spec）</label>
+        <select id="projectSelect"><option value="">（未选择项目）</option></select>
+      </div>
+      <button class="btn" id="saveProjectBtn" type="button">保存为项目</button>
+      <button class="btn" id="renameProjectBtn" type="button" disabled>重命名</button>
+      <button class="btn" id="deleteProjectBtn" type="button" disabled>删除</button>
+    </div>
+    <div class="muted" id="projectHint" style="margin-bottom:14px">
+      未选择项目：可以直接填参数，点「保存为项目」留档，下次上传新表就能直接选。
+    </div>
     <div class="row">
       <div class="field">
         <label>自由高度 H0（mm）</label>
@@ -148,6 +173,15 @@
   </footer>
 </main>
 
+<div id="modal" class="modal" hidden>
+  <div class="modal-card">
+    <h3 id="modalTitle"></h3>
+    <p id="modalText"></p>
+    <input id="modalInput" type="text" hidden>
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
 <script>
 const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0'];
 let pickedFile = null, lastPayload = null;
@@ -192,6 +226,199 @@ function readSpec(){
   return spec;
 }
 
+// ---- projects (H0 + Spec presets) ----
+let projects = [], currentProject = '', savedSnapshot = null, modalResolve = null;
+
+const escapeHtml = s => String(s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const snapshotOf = (h0, spec) => JSON.stringify({h0: Number(h0), spec});
+
+async function api(path, body){
+  const res = await fetch(path, body
+    ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}
+    : {cache:'no-store'});
+  let data = {};
+  try { data = await res.json(); } catch(_){}
+  if (!res.ok || data.ok === false){
+    const err = new Error(data.error || ('HTTP ' + res.status));
+    err.status = res.status; err.data = data; throw err;
+  }
+  return data;
+}
+
+function setSpecRows(spec){
+  const tb = $('specTable').querySelector('tbody');
+  tb.innerHTML = '';
+  const rows = (spec && spec.length) ? spec : [{h:'', h_tol:'', f:'', f_tol:''}];
+  rows.forEach(s => addSpecRow(s.h, s.h_tol || '', s.f, s.f_tol || ''));
+}
+
+function paramsNow(){
+  const h0 = $('h0').value;
+  if (!h0 || Number(h0) <= 0) throw new Error('请填写自由高度 H0');
+  return {h0: Number(h0), spec: readSpec()};
+}
+
+function isDirty(){
+  try {
+    const p = paramsNow();
+    return !savedSnapshot || snapshotOf(p.h0, p.spec) !== savedSnapshot;
+  } catch(_) { return true; }
+}
+
+function updateProjectUI(){
+  $('renameProjectBtn').disabled = !currentProject;
+  $('deleteProjectBtn').disabled = !currentProject;
+  $('projectHint').textContent = currentProject
+    ? `当前项目：${currentProject}${isDirty() ? '（有未保存的改动）' : '（与项目一致）'}；改参数不会自动写回，需要点「保存为项目」。`
+    : '未选择项目：可以直接填参数，点「保存为项目」留档，下次上传新表就能直接选。';
+}
+
+function applyProject(name){
+  const p = projects.find(x => x.name === name);
+  if (!p){
+    currentProject = ''; savedSnapshot = null; updateProjectUI(); return;
+  }
+  $('h0').value = p.h0;
+  setSpecRows(p.spec);
+  currentProject = p.name;
+  savedSnapshot = snapshotOf(p.h0, p.spec);
+  updateProjectUI();
+}
+
+async function refreshProjects(keep){
+  const data = await api('/api/projects');
+  projects = data.projects || [];
+  const sel = $('projectSelect');
+  sel.innerHTML = '<option value="">（未选择项目）</option>' +
+    projects.map(p => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('');
+  if (keep && projects.some(p => p.name === keep)){
+    sel.value = keep;
+    applyProject(keep);
+  } else {
+    sel.value = '';
+    currentProject = ''; savedSnapshot = null;
+    updateProjectUI();
+  }
+}
+
+async function saveProjectAs(name, overwrite){
+  const p = paramsNow();
+  const data = await api('/api/projects/save',
+    {name, h0: p.h0, spec: p.spec, overwrite: !!overwrite});
+  await refreshProjects(name);
+  return data.project;
+}
+
+function askDialog(opts){
+  return new Promise(resolve => {
+    modalResolve = resolve;
+    $('modalTitle').textContent = opts.title || '';
+    $('modalText').textContent = opts.message || '';
+    const input = $('modalInput');
+    if (opts.input){
+      input.hidden = false;
+      input.value = opts.input.value || '';
+      input.placeholder = opts.input.placeholder || '';
+    } else {
+      input.hidden = true;
+      input.value = '';
+    }
+    const box = $('modalActions');
+    box.innerHTML = '';
+    (opts.buttons || []).forEach(b => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'btn' + (b.primary ? ' primary' : '');
+      el.textContent = b.label;
+      el.onclick = () => closeDialog({action: b.key, value: input.value});
+      box.appendChild(el);
+    });
+    $('modal').hidden = false;
+    if (opts.input) setTimeout(() => { input.focus(); input.select(); }, 30);
+  });
+}
+
+function closeDialog(result){
+  $('modal').hidden = true;
+  const r = modalResolve;
+  modalResolve = null;
+  if (r) r(result);
+}
+
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) closeDialog({action:'cancel'}); });
+document.addEventListener('keydown', e => {
+  if ($('modal').hidden) return;
+  if (e.key === 'Escape') closeDialog({action:'cancel'});
+  if (e.key === 'Enter' && !$('modalInput').hidden){
+    e.preventDefault();
+    const primary = $('modalActions').querySelector('.btn.primary');
+    if (primary) primary.click();
+  }
+});
+
+$('projectSelect').addEventListener('change', e => applyProject(e.target.value));
+
+$('saveProjectBtn').addEventListener('click', async () => {
+  try { paramsNow(); } catch(e){ return showError(e.message); }
+  const r = await askDialog({
+    title: currentProject ? '保存项目' : '保存为项目',
+    message: '给这套 H0 + Spec 起个名字，下次上传新表时可以直接选用。',
+    input: {value: currentProject, placeholder: '例如：KZ26082 静态测试'},
+    buttons: [{key:'save', label:'保存', primary:true}, {key:'cancel', label:'取消'}]
+  });
+  if (!r || r.action !== 'save') return;
+  const name = (r.value || '').trim();
+  if (!name) return showError('项目名称不能为空');
+  try {
+    await saveProjectAs(name, name === currentProject);
+    $('status').textContent = `已保存项目「${name}」`;
+    showError('');
+  } catch(err){
+    if (err.status === 409){
+      const c = await askDialog({title:'覆盖项目？',
+        message: `项目「${name}」已存在，要用当前参数覆盖吗？`,
+        buttons:[{key:'ok', label:'覆盖', primary:true}, {key:'cancel', label:'取消'}]});
+      if (c && c.action === 'ok'){
+        await saveProjectAs(name, true);
+        $('status').textContent = `已覆盖项目「${name}」`;
+      }
+    } else showError(err.message);
+  }
+});
+
+$('renameProjectBtn').addEventListener('click', async () => {
+  if (!currentProject) return;
+  const r = await askDialog({
+    title: '重命名项目', message: '新的项目名称：',
+    input: {value: currentProject},
+    buttons: [{key:'ok', label:'确定', primary:true}, {key:'cancel', label:'取消'}]
+  });
+  if (!r || r.action !== 'ok') return;
+  const name = (r.value || '').trim();
+  if (!name || name === currentProject) return;
+  try {
+    await api('/api/projects/rename', {name: currentProject, new_name: name});
+    await refreshProjects(name);
+    $('status').textContent = `已重命名为「${name}」`;
+  } catch(e){ showError(e.message); }
+});
+
+$('deleteProjectBtn').addEventListener('click', async () => {
+  if (!currentProject) return;
+  const r = await askDialog({
+    title: '删除项目？',
+    message: `确定删除项目「${currentProject}」吗？删除后无法恢复。`,
+    buttons: [{key:'ok', label:'删除', primary:true}, {key:'cancel', label:'取消'}]
+  });
+  if (!r || r.action !== 'ok') return;
+  try {
+    await api('/api/projects/delete', {name: currentProject});
+    await refreshProjects('');
+    $('status').textContent = '项目已删除';
+  } catch(e){ showError(e.message); }
+});
+
 // ---- file picker ----
 const drop = $('drop'), fileInput = $('file');
 drop.addEventListener('click', ()=>fileInput.click());
@@ -221,11 +448,42 @@ function takeFile(file){
 
 // ---- generate ----
 $('generate').addEventListener('click', async ()=>{
-  const h0 = $('h0').value;
-  if (!h0 || Number(h0) <= 0) return showError('请填写自由高度 H0');
-  let spec;
-  try { spec = readSpec(); } catch(e){ return showError(e.message); }
+  let h0, spec;
+  try { const p = paramsNow(); h0 = p.h0; spec = p.spec; }
+  catch(e){ return showError(e.message); }
   if (!pickedFile) return showError('请先选择原始 Excel');
+
+  // 参数与已存项目不一致（或还没存过）时，先问要不要存成项目
+  if (isDirty()){
+    const r = await askDialog({
+      title: '保存参数为项目？',
+      message: currentProject
+        ? `当前参数和项目「${currentProject}」不一致。\n要更新这个项目，还是只在本次使用？`
+        : '这套 H0 与 Spec 还没有保存成项目。\n保存后，下次上传新表可以直接选用。',
+      input: {value: currentProject, placeholder: '项目名称（留空则不保存）'},
+      buttons: [{key:'save', label:'保存并生成', primary:true},
+                {key:'skip', label:'直接生成'},
+                {key:'cancel', label:'取消'}]
+    });
+    if (!r || r.action === 'cancel') return;
+    if (r.action === 'save'){
+      const name = (r.value || '').trim();
+      if (name){
+        try {
+          await saveProjectAs(name, name === currentProject);
+          $('status').textContent = `已保存项目「${name}」`;
+        } catch(err){
+          if (err.status === 409){
+            const c = await askDialog({title:'覆盖项目？',
+              message: `项目「${name}」已存在，要用当前参数覆盖吗？`,
+              buttons:[{key:'ok', label:'覆盖', primary:true}, {key:'cancel', label:'取消'}]});
+            if (!c || c.action !== 'ok') return;
+            await saveProjectAs(name, true);
+          } else { showError(err.message); return; }
+        }
+      }
+    }
+  }
 
   showError('');
   $('generate').disabled = true;
@@ -396,7 +654,10 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax){
 addSpecRow('68','','470','74');
 addSpecRow('49','','1044','157');
 addSpecRow('24.4','2.5','15880','');
-$('addRow').addEventListener('click', ()=>addSpecRow());
+$('addRow').addEventListener('click', ()=>{ addSpecRow(); updateProjectUI(); });
+$('specTable').addEventListener('input', updateProjectUI);
+$('h0').addEventListener('input', updateProjectUI);
+refreshProjects('').catch(err => { console.warn('projects load failed', err); });
 $('quit').addEventListener('click', async e=>{
   e.preventDefault();
   try { await fetch('/api/shutdown', {method:'POST'}); } catch(_){}
