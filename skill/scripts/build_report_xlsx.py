@@ -1,5 +1,5 @@
-﻿# -*- coding: utf-8 -*-
-"""Build a buffer-block static-test report workbook.
+# -*- coding: utf-8 -*-
+"""Build a Jounce bumper (JB) static-test report workbook.
 
 Reads the instrument export (one group = PositionValue / LoadValue columns),
 rounds every value to 2 decimals, derives the remaining-height column from the

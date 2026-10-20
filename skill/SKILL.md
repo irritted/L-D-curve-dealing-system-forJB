@@ -1,5 +1,5 @@
 ---
-name: buffer-block-static-report
+name: jb-static-report
 description: 处理缓冲块静态压缩测试的 Excel 原始记录：所有数据保留两位小数，按自由高度反算剩余高度（RemainingHeight），生成 L-D curve 组合图及同格式放大图，并按用户给出的 Spec 控制点（力值/剩余高度带公差）判定曲线是否合格。适用于每组数据是「位移、力值」两列（仪器导出 PositionValue/LoadValue）、可多个样件并排的原始记录。
 whenToUse: 用户给来一份缓冲块（或类似减震块）静态测试原始记录 Excel，要求算剩余高度、画力-剩余高度曲线、对照 Spec 控制点判定，或要求沿用之前的报告格式时。
 ---

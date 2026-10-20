@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Local web server for the buffer-block static report tool.
+"""Local web server for the Jounce bumper (JB) static report tool.
 
 Serves a single page on 127.0.0.1, accepts an uploaded workbook plus the free
 height and Spec control points, builds the report with report_core and hands
@@ -75,7 +75,7 @@ def cleanup_pending():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "BufferReport/1.0"
+    server_version = "JBReport/1.0"
 
     def log_message(self, fmt, *args):
         logging.info("%s %s", self.address_string(), fmt % args)
