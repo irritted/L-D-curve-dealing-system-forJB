@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缓冲块静态测试报告</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --line:#dfe3e8; --text:#1f2328; --muted:#667085;
+    --brand:#1F4E79; --ok:#0f7b3e; --bad:#b42318; --warn:#b54708;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.5 "Microsoft YaHei","Segoe UI",system-ui,sans-serif}
+  header{background:var(--brand);color:#fff;padding:18px 28px}
+  header h1{margin:0;font-size:18px;font-weight:600;letter-spacing:.5px}
+  header p{margin:4px 0 0;font-size:12px;opacity:.8}
+  main{max-width:1080px;margin:22px auto 60px;padding:0 20px;display:grid;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+        padding:18px 20px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+  .card h2{margin:0 0 12px;font-size:14px;font-weight:600;color:var(--brand)}
+  #drop{border:2px dashed #c3ccd8;border-radius:10px;padding:26px;text-align:center;
+        color:var(--muted);cursor:pointer;transition:.15s;background:#fbfcfe;position:relative}
+  #drop.hover{border-color:var(--brand);background:#eef4fb;color:var(--brand)}
+  #drop.loaded{border-style:solid;border-color:#b7dfc6;background:#f6fbf8;text-align:left;padding:16px 18px}
+  #drop strong{color:var(--text)}
+  #dropEmpty svg{width:34px;height:34px;display:block;margin:0 auto 8px;opacity:.55}
+  #dropFile{display:flex;align-items:center;gap:14px}
+  #dropFile svg{width:42px;height:42px;flex:none}
+  .finfo{flex:1;min-width:0}
+  .fname{font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fmeta{font-size:12px;color:var(--muted);margin-top:2px}
+  #fileInfo{margin-top:10px;font-size:13px;color:var(--brand)}
+  .row{display:flex;gap:22px;flex-wrap:wrap}
+  .field{display:flex;flex-direction:column;gap:6px}
+  .field label{font-size:12px;color:var(--muted)}
+  input[type=number],input[type=text]{padding:7px 9px;border:1px solid var(--line);
+        border-radius:7px;font:inherit;width:120px;background:#fff}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{border:1px solid var(--line);padding:6px 8px;text-align:center}
+  th{background:#eef2f7;font-weight:600;color:#344054}
+  td input{width:88px;text-align:center}
+  .btn{appearance:none;border:1px solid var(--line);background:#fff;color:var(--text);
+       padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer}
+  .btn:hover{background:#f2f4f7}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+  .btn.primary:hover{background:#173d5e}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .actions{display:flex;gap:10px;align-items:center;margin-top:14px}
+  .hint{font-size:12px;color:var(--muted)}
+  .err{color:var(--bad);white-space:pre-wrap}
+  .chips{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 14px}
+  .chip{background:#eef4fb;color:var(--brand);border-radius:999px;padding:3px 10px;font-size:12px}
+  .pass{color:var(--ok);font-weight:700}
+  .fail{color:var(--bad);font-weight:700}
+  .charts{display:grid;gap:14px}
+  .chartbox{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
+  svg{width:100%;height:auto;display:block}
+  .muted{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>缓冲块静态测试报告</h1>
+  <p>本地处理 · 数据不出本机 · 生成带 L-D curve 的 Excel</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. 原始记录</h2>
+    <div id="drop">
+      <div id="dropEmpty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+        </svg>
+        <strong>点击选择</strong> 或把 Excel 拖到这里<br>
+        <span class="muted">仪器导出的 .xlsx（含 PositionValue / LoadValue 表头）</span>
+      </div>
+      <div id="dropFile" hidden>
+        <svg viewBox="0 0 48 48">
+          <path d="M12 4h16l8 8v32H12z" fill="#e7f6ee" stroke="#1f7a4d" stroke-width="1.6"/>
+          <path d="M28 4v8h8" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+          <text x="24" y="34" font-size="11" font-weight="700" text-anchor="middle"
+                fill="#1f7a4d" font-family="Arial">XLSX</text>
+        </svg>
+        <div class="finfo">
+          <div class="fname" id="fileName"></div>
+          <div class="fmeta" id="fileMeta"></div>
+        </div>
+        <button class="btn" type="button" id="changeFile">重新选择</button>
+      </div>
+    </div>
+    <input id="file" type="file" accept=".xlsx" hidden>
+  </section>
+
+  <section class="card">
+    <h2>2. 参数</h2>
+    <div class="row">
+      <div class="field">
+        <label>自由高度 H0（mm）</label>
+        <input id="h0" type="number" step="0.01" placeholder="例如 103">
+      </div>
+    </div>
+    <div style="margin-top:16px">
+      <div class="muted" style="margin-bottom:8px">
+        Spec 控制点：<b>H</b> = 剩余高度，<b>F</b> = 力值；公差可留空（按精确值处理）。<br>
+        同一行<b>只能填一种公差</b>：要么给力公差（该高度上的力值范围），要么给剩余高度公差（该力值下的高度范围）。
+      </div>
+      <table id="specTable">
+        <thead>
+          <tr><th style="width:50px">No.</th><th>H (mm)</th><th>H 公差 ±</th>
+              <th>F (N)</th><th>F 公差 ±</th><th style="width:70px"></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div class="actions">
+        <button class="btn" id="addRow" type="button">+ 增加控制点</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="actions" style="margin:0">
+      <button class="btn primary" id="generate" type="button" disabled>生成报告</button>
+      <span id="status" class="hint"></span>
+    </div>
+    <div id="error" class="err" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card" id="resultCard" hidden>
+    <h2>3. 结果</h2>
+    <div id="chips" class="chips"></div>
+    <div id="verdicts"></div>
+    <div class="charts" style="margin-top:16px">
+      <div class="chartbox"><svg id="mainChart" viewBox="0 0 900 420" role="img"></svg></div>
+      <div class="chartbox"><svg id="zoomChart" viewBox="0 0 900 360" role="img"></svg></div>
+    </div>
+    <div class="actions">
+      <a class="btn primary" id="download" href="#" download>下载 Excel</a>
+      <span class="hint" id="dlHint"></span>
+    </div>
+  </section>
+
+  <footer style="text-align:center;color:#98a2b3;font-size:12px">
+    数据只在本机处理，不上传任何服务器 ·
+    <a href="#" id="quit" style="color:#667085">关闭服务</a>
+  </footer>
+</main>
+
+<script>
+const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0'];
+let pickedFile = null, lastPayload = null;
+
+const $ = id => document.getElementById(id);
+
+function addSpecRow(h='',ht='',f='',ft=''){
+  const tb = $('specTable').querySelector('tbody');
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td class="no"></td>
+    <td><input type="number" step="0.01" class="h" value="${h}"></td>
+    <td><input type="number" step="0.01" min="0" class="ht" value="${ht}"></td>
+    <td><input type="number" step="0.01" class="f" value="${f}"></td>
+    <td><input type="number" step="0.01" min="0" class="ft" value="${ft}"></td>
+    <td><button class="btn" type="button" onclick="this.closest('tr').remove();renumber()">删除</button></td>`;
+  tb.appendChild(tr);
+  renumber();
+}
+function renumber(){
+  [...$('specTable').querySelectorAll('tbody tr')].forEach((tr,i)=>{
+    tr.querySelector('.no').textContent = i+1;
+  });
+}
+function readSpec(){
+  const rows = [...$('specTable').querySelectorAll('tbody tr')];
+  const spec = [];
+  for (const tr of rows){
+    const h = tr.querySelector('.h').value, f = tr.querySelector('.f').value;
+    if (h === '' && f === '') continue;
+    const no = tr.querySelector('.no').textContent;
+    if (h === '' || f === '') throw new Error(`第 ${no} 个控制点的 H 和 F 都要填`);
+    const ht = Number(tr.querySelector('.ht').value || 0);
+    const ft = Number(tr.querySelector('.ft').value || 0);
+    if (ht < 0 || ft < 0) throw new Error(`第 ${no} 个控制点的公差不能是负数`);
+    if (ht > 0 && ft > 0){
+      throw new Error(`第 ${no} 个控制点同时填了力公差和剩余高度公差；` +
+                      `一行只能给一个方向的公差，请删掉其中一个`);
+    }
+    spec.push({h:Number(h), h_tol:ht, f:Number(f), f_tol:ft});
+  }
+  if (!spec.length) throw new Error('至少填一个 Spec 控制点');
+  return spec;
+}
+
+// ---- file picker ----
+const drop = $('drop'), fileInput = $('file');
+drop.addEventListener('click', ()=>fileInput.click());
+fileInput.addEventListener('change', ()=> takeFile(fileInput.files[0]));
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{
+  e.preventDefault(); drop.classList.add('hover');
+}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{
+  e.preventDefault(); drop.classList.remove('hover');
+}));
+drop.addEventListener('drop', e=> takeFile(e.dataTransfer.files[0]));
+
+function takeFile(file){
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.xlsx')){
+    return showError('只支持 .xlsx 文件');
+  }
+  pickedFile = file;
+  $('fileName').textContent = file.name;
+  $('fileMeta').textContent = `${(file.size/1024).toFixed(0)} KB · 已就绪，可点击重新选择`;
+  $('dropEmpty').hidden = true;
+  $('dropFile').hidden = false;
+  $('drop').classList.add('loaded');
+  showError('');
+  $('generate').disabled = false;
+}
+
+// ---- generate ----
+$('generate').addEventListener('click', async ()=>{
+  const h0 = $('h0').value;
+  if (!h0 || Number(h0) <= 0) return showError('请填写自由高度 H0');
+  let spec;
+  try { spec = readSpec(); } catch(e){ return showError(e.message); }
+  if (!pickedFile) return showError('请先选择原始 Excel');
+
+  showError('');
+  $('generate').disabled = true;
+  $('status').textContent = '正在处理…';
+  try{
+    const buf = await pickedFile.arrayBuffer();
+    const b64 = toBase64(buf);
+    const res = await fetch('/api/generate', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({filename:pickedFile.name, data:b64, h0:Number(h0), spec})
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || '生成失败');
+    lastPayload = out.payload;
+    renderResult(out);
+    $('status').textContent = '生成完成';
+  }catch(err){
+    showError(err.message || String(err));
+    $('status').textContent = '';
+  }finally{
+    $('generate').disabled = false;
+  }
+});
+
+function showError(msg){ $('error').textContent = msg || ''; }
+
+// chunked base64: String.fromCharCode.apply breaks on large files
+function toBase64(buffer){
+  const bytes = new Uint8Array(buffer);
+  const chunk = 0x8000;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += chunk){
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+// ---- render ----
+function renderResult(out){
+  const p = out.payload;
+  $('resultCard').hidden = false;
+  $('download').href = out.download;
+  $('download').setAttribute('download', out.filename);
+  $('dlHint').textContent = out.filename;
+
+  const total = p.groups.reduce((a,g)=>a+g.points,0);
+  const bad = Object.values(p.results).flat().filter(r=>!r.ok).length;
+  $('chips').innerHTML = `
+    <span class="chip">${p.groups.length} 个样件</span>
+    <span class="chip">${total} 个数据点</span>
+    <span class="chip">H0 = ${p.h0} mm</span>
+    <span class="chip">${p.spec.length} 个控制点</span>
+    <span class="chip" style="background:${bad?'#fdecea':'#e7f6ee'};color:${bad?'#b42318':'#0f7b3e'}">
+      判定 ${bad ? bad + ' 处不合格' : '全部合格'}</span>`;
+
+  let html = '<table><thead><tr><th>样件</th><th>控制点</th><th>H (mm)</th>' +
+             '<th>F 规格</th><th>曲线力值</th><th>剩余高度判断</th><th>判定</th></tr></thead><tbody>';
+  for (const g of p.groups){
+    const rs = p.results[g.name];
+    rs.forEach((r,i)=>{
+      const sp = p.spec[i];
+      const box = `[${fmt(r.box? r.box[0]:sp.f-sp.f_tol)}, ${fmt(r.box? r.box[1]:sp.f+sp.f_tol)}] N`;
+      let hCell = '<span class="muted">—</span>';
+      if (r.h_ok !== null && r.h_ok !== undefined){
+        if (r.h_at === null){
+          hCell = '<span class="fail">未达到该力值</span>';
+        } else {
+          hCell = `<span class="${r.h_ok?'pass':'fail'}">${fmt(r.h_at)} mm ${r.h_ok?'✓':'✗'}</span>`;
+        }
+      }
+      html += `<tr><td>${i===0?g.name:''}</td><td>#${r.no}</td>
+        <td>${sp.h}${sp.h_tol?' ± '+sp.h_tol:''}</td>
+        <td>${fmt(sp.f)}${sp.f_tol?' ± '+sp.f_tol:''}</td>
+        <td>${r.f_at===null?'—':fmt(r.f_at)+' N'}</td>
+        <td>${hCell}</td>
+        <td class="${r.ok?'pass':'fail'}">${r.ok?'PASS':'FAIL'}</td></tr>`;
+    });
+  }
+  html += '</tbody></table>';
+  if (p.problems && p.problems.length){
+    html += `<p class="muted" style="color:#b42318">校验提示：${p.problems.slice(0,3).join('；')}</p>`;
+  }
+  $('verdicts').innerHTML = html;
+
+  drawChart($('mainChart'), p, 'L-D curve', 0, null, 0, null);
+  const z = p.zoom;
+  drawChart($('zoomChart'), p, 'L-D curve (zoom)', z.x_min, z.x_max, z.y_min, z.y_max);
+}
+
+const fmt = v => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v*100)/100);
+
+// ---- SVG chart ----
+function niceStep(range, target){
+  const raw = range / target;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return step * mag;
+}
+
+function drawChart(svg, p, title, xmin, xmax, ymin, ymax){
+  const W = 900, H = +svg.getAttribute('viewBox').split(' ')[3];
+  const m = {l:70, r:20, t:40, b:48};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+
+  const xs = p.groups.flatMap(g=>g.curve.map(pt=>pt[0]));
+  const ys = p.groups.flatMap(g=>g.curve.map(pt=>pt[1]));
+  let x0 = xmin !== null ? xmin : 0;
+  let x1 = xmax !== null ? xmax : Math.max(120, Math.ceil(Math.max(...xs)/10)*10);
+  let y0 = ymin !== null ? ymin : 0;
+  let y1 = ymax !== null ? ymax : Math.ceil(Math.max(...ys)/2000)*2000;
+
+  const X = v => m.l + (v - x0) / (x1 - x0) * iw;
+  const Y = v => m.t + ih - (v - y0) / (y1 - y0) * ih;
+
+  const xStep = niceStep(x1-x0, 6), yStep = niceStep(y1-y0, 6);
+  let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>`;
+  s += `<text x="${W/2}" y="24" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">${title}</text>`;
+
+  for (let v = Math.ceil(x0/xStep)*xStep; v <= x1 + 1e-9; v += xStep){
+    s += `<line x1="${X(v)}" y1="${m.t}" x2="${X(v)}" y2="${m.t+ih}" stroke="#e6e9ee"/>`;
+    s += `<text x="${X(v)}" y="${m.t+ih+18}" text-anchor="middle" font-size="11" fill="#667085">${Math.round(v)}</text>`;
+  }
+  for (let v = Math.ceil(y0/yStep)*yStep; v <= y1 + 1e-9; v += yStep){
+    s += `<line x1="${m.l}" y1="${Y(v)}" x2="${m.l+iw}" y2="${Y(v)}" stroke="#e6e9ee"/>`;
+    s += `<text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#667085">${Math.round(v)}</text>`;
+  }
+  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="none" stroke="#c3ccd8"/>`;
+  s += `<text x="${m.l+iw/2}" y="${H-10}" text-anchor="middle" font-size="12" fill="#344054">Remaining height (mm)</text>`;
+  s += `<text transform="translate(18 ${m.t+ih/2}) rotate(-90)" text-anchor="middle" font-size="12" fill="#344054">Load (N)</text>`;
+
+  // tolerance bands: dashed segment between the two limits of each point
+  for (const [no,h,f] of p.limits){
+    const sp = p.spec[no-1];
+    const a = [h, f];
+    const lo = [sp.h - sp.h_tol, sp.f - sp.f_tol];
+    const hi = [sp.h + sp.h_tol, sp.f + sp.f_tol];
+    s += `<line x1="${X(lo[0])}" y1="${Y(lo[1])}" x2="${X(hi[0])}" y2="${Y(hi[1])}"
+           stroke="#98a2b3" stroke-width="1" stroke-dasharray="3 3"/>`;
+  }
+  // limits
+  for (const [no,h,f] of p.limits){
+    s += `<circle cx="${X(h)}" cy="${Y(f)}" r="4.2" fill="#000"/>`;
+  }
+  // curves, clipped to the view
+  p.groups.forEach((g,i)=>{
+    const color = SPEC_COLORS[i % SPEC_COLORS.length];
+    const d = g.curve.map(([h,f]) => `${X(h).toFixed(1)},${Y(f).toFixed(1)}`).join(' ');
+    s += `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2"
+           vector-effect="non-scaling-stroke"/>`;
+  });
+
+  // legend inside the plot, upper right
+  let ly = m.t + 14;
+  p.groups.forEach((g,i)=>{
+    const color = SPEC_COLORS[i % SPEC_COLORS.length];
+    s += `<line x1="${m.l+iw-190}" y1="${ly}" x2="${m.l+iw-166}" y2="${ly}" stroke="${color}" stroke-width="2"/>`;
+    s += `<text x="${m.l+iw-160}" y="${ly+4}" font-size="11" fill="#344054">${g.legend}</text>`;
+    ly += 18;
+  });
+  s += `<circle cx="${m.l+iw-178}" cy="${ly}" r="4" fill="#000"/>`;
+  s += `<text x="${m.l+iw-160}" y="${ly+4}" font-size="11" fill="#344054">Spec</text>`;
+
+  svg.innerHTML = s;
+}
+
+// init
+addSpecRow('68','','470','74');
+addSpecRow('49','','1044','157');
+addSpecRow('24.4','2.5','15880','');
+$('addRow').addEventListener('click', ()=>addSpecRow());
+$('quit').addEventListener('click', async e=>{
+  e.preventDefault();
+  try { await fetch('/api/shutdown', {method:'POST'}); } catch(_){}
+  document.body.innerHTML =
+    '<div style="padding:80px 20px;text-align:center;font-size:16px;color:#344054">' +
+    '服务已关闭，可以关闭这个页面了。</div>';
+});
+</script>
+</body>
+</html>

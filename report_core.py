@@ -1,0 +1,394 @@
+# -*- coding: utf-8 -*-
+"""Core report builder shared by the local app and the command line.
+
+build_report() reads an instrument export (one group = PositionValue /
+LoadValue columns), rounds every value to 2 decimals, derives RemainingHeight
+from the free height H0, writes the Spec limit table, draws the combo
+"L-D curve" chart and an identical zoomed copy underneath, and returns the
+evaluation data the web UI needs.
+
+The workbook never carries Pass/Fail: the verdict is returned to the caller.
+"""
+import os
+from copy import copy
+
+from openpyxl import load_workbook
+from openpyxl.chart import Reference, ScatterChart, Series
+from openpyxl.chart.layout import Layout, ManualLayout
+from openpyxl.chart.marker import Marker
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.drawing.line import LineProperties
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.xdr import XDRPositiveSize2D
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+NUMFMT = "0.00"
+COLORS = ("1F4E79", "C00000", "2E7D32", "7030A0")
+PLOT_LAYOUT = dict(layoutTarget="inner", xMode="edge", yMode="edge",
+                   x=0.0854395833333333, y=0.0762611111111111,
+                   w=0.8727487268518519, h=0.8340474358974359)
+LEGEND_LAYOUT = dict(xMode="edge", yMode="edge",
+                     x=0.605, y=0.105, w=0.235, h=0.265)
+ZOOM_LAYOUT = dict(layoutTarget="inner", xMode="edge", yMode="edge",
+                   x=0.090, y=0.098, w=0.845, h=0.755)
+THIN = Side(style="thin", color="808080")
+BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+HDR_FILL = PatternFill("solid", fgColor="DDEBF7")
+CENTER = Alignment(horizontal="center", vertical="center")
+DEFAULT_ZOOM = dict(x_min=40, x_max=80, x_major=10, y_min=0, y_max=1600, y_major=200)
+
+
+class ReportError(Exception):
+    """A problem the user can fix (bad file, missing column, bad spec...)."""
+
+
+def short_title(text):
+    """Legend label: drop the segments from the first CJK one on."""
+    keep = []
+    for part in text.split("-"):
+        if any("\u4e00" <= ch <= "\u9fff" for ch in part):
+            break
+        keep.append(part)
+    return "-".join(keep) if keep else text
+
+
+def normalise_spec(spec):
+    """Accept [{h,h_tol,f,f_tol}] or [[h,htol,f,ftol]] and return dicts."""
+    out = []
+    for i, item in enumerate(spec):
+        if isinstance(item, dict):
+            h, h_tol = float(item["h"]), float(item.get("h_tol") or 0)
+            f, f_tol = float(item["f"]), float(item.get("f_tol") or 0)
+        else:
+            if len(item) != 4:
+                raise ReportError(f"第 {i + 1} 个控制点必须填 4 个数（H、H公差、F、F公差）")
+            h, h_tol, f, f_tol = (float(x) for x in item)
+        if h_tol < 0 or f_tol < 0:
+            raise ReportError(f"第 {i + 1} 个控制点的公差不能为负")
+        if h_tol > 0 and f_tol > 0:
+            raise ReportError(
+                f"第 {i + 1} 个控制点同时填了剩余高度公差和力公差；"
+                "一个控制点只能给其中一个方向的公差，请删掉其中一个")
+        out.append(dict(no=i + 1, h=h, h_tol=h_tol, f=f, f_tol=f_tol))
+    if not out:
+        raise ReportError("至少需要一个 Spec 控制点")
+    return out
+
+
+def detect_groups(ws):
+    header_row, best = None, 0
+    for r in range(1, min(ws.max_row, 30) + 1):
+        hits = 0
+        for c in range(1, ws.max_column + 1):
+            v = ws.cell(row=r, column=c).value
+            if isinstance(v, str) and v.strip().lower().replace(" ", "") == "positionvalue":
+                hits += 1
+        if hits > best:
+            header_row, best = r, hits
+    if not header_row:
+        raise ReportError("表里找不到 PositionValue 表头，可能不是仪器导出的原始记录")
+
+    groups = []
+    for c in range(1, ws.max_column + 1):
+        v = ws.cell(row=header_row, column=c).value
+        if not (isinstance(v, str) and v.strip().lower().replace(" ", "") == "positionvalue"):
+            continue
+        title = None
+        for rr in range(header_row - 1, 0, -1):
+            tv = ws.cell(row=rr, column=c).value
+            if isinstance(tv, str) and tv.strip():
+                title = tv.strip()
+                break
+        title = title or f"Sample {len(groups) + 1}"
+        groups.append(dict(pos=c, load=c + 1, rem=c + 2, title=title,
+                           legend=short_title(title)))
+    if not groups:
+        raise ReportError("没有识别到任何样件数据列")
+    return header_row, groups
+
+
+def copy_style(frm, to):
+    to.font = copy(frm.font)
+    to.border = copy(frm.border)
+    to.fill = copy(frm.fill)
+    to.alignment = copy(frm.alignment)
+    to.protection = copy(frm.protection)
+
+
+def curve_points(ws, group, first_row):
+    pts = []
+    for r in range(first_row, ws.max_row + 1):
+        h = ws.cell(row=r, column=group["rem"]).value
+        f = ws.cell(row=r, column=group["load"]).value
+        if isinstance(h, (int, float)) and isinstance(f, (int, float)):
+            pts.append((float(h), float(f)))
+    pts.sort(key=lambda t: t[0])
+    return pts
+
+
+def force_at(pts, h):
+    if not pts:
+        return None
+    if h <= pts[0][0]:
+        return pts[0][1]
+    if h >= pts[-1][0]:
+        return pts[-1][1]
+    for (h1, f1), (h2, f2) in zip(pts, pts[1:]):
+        if h1 <= h <= h2:
+            return f1 if h2 == h1 else f1 + (f2 - f1) * (h - h1) / (h2 - h1)
+    return None
+
+
+def height_at(pts, f):
+    """Remaining height at which the curve reaches load f (inverse lookup)."""
+    if not pts:
+        return None
+    if f > pts[0][1] + 1e-9:      # the curve never reaches this load
+        return None
+    if f >= pts[0][1]:
+        return pts[0][0]
+    if f <= pts[-1][1]:
+        return pts[-1][0]
+    for (h1, f1), (h2, f2) in zip(pts, pts[1:]):
+        lo, hi = (f2, f1) if f2 < f1 else (f1, f2)
+        if lo <= f <= hi:
+            if f1 == f2:
+                return h1
+            t = (f - f1) / (f2 - f1)
+            return h1 + t * (h2 - h1)
+    return None
+
+
+def evaluate(pts, spec):
+    """Is each tolerance box crossed by the curve?
+
+    A control point carries a tolerance on one axis only: a force band at an
+    exact remaining height, or a height band at an exact load. The matching
+    axis value is looked up on the curve so both directions can be reported.
+    """
+    out = []
+    for sp in spec:
+        h_lo = max(pts[0][0], sp["h"] - sp["h_tol"])
+        h_hi = min(pts[-1][0], sp["h"] + sp["h_tol"])
+        box_lo, box_hi = sp["f"] - sp["f_tol"], sp["f"] + sp["f_tol"]
+        if h_lo > h_hi:
+            out.append(dict(no=sp["no"], ok=False, f_at=None, f_range=None,
+                            h_at=None, h_ok=False,
+                            reason="曲线没有到达这个剩余高度"))
+            continue
+        f_a, f_b = force_at(pts, h_lo), force_at(pts, h_hi)
+        f_min, f_max = min(f_a, f_b), max(f_a, f_b)
+        ok = not (f_max < box_lo or f_min > box_hi)
+        inside = pts[0][0] <= sp["h"] <= pts[-1][0]
+        at_nominal = force_at(pts, sp["h"]) if inside else None
+
+        # the remaining-height judgement only applies to height-band points
+        h_at = h_ok = None
+        if sp["h_tol"] > 0:
+            h_at = height_at(pts, sp["f"])
+            h_ok = h_at is not None and abs(h_at - sp["h"]) <= sp["h_tol"] + 1e-9
+            ok = ok and h_ok
+
+        out.append(dict(no=sp["no"], ok=ok,
+                        f_at=round(at_nominal, 2) if at_nominal is not None else None,
+                        f_range=[round(f_min, 2), round(f_max, 2)],
+                        box=[round(box_lo, 2), round(box_hi, 2)],
+                        h_at=round(h_at, 2) if h_at is not None else None,
+                        h_ok=h_ok,
+                        reason=None))
+    return out
+
+
+def spec_series(ws, first, last, h_col, f_col):
+    ser = Series(Reference(ws, min_col=f_col, min_row=first, max_row=last),
+                 Reference(ws, min_col=h_col, min_row=first, max_row=last),
+                 title="Spec")
+    ser.marker = Marker(symbol="circle", size=8,
+                        spPr=GraphicalProperties(
+                            solidFill="000000",
+                            ln=LineProperties(solidFill="000000")))
+    ser.graphicalProperties.line.noFill = True
+    return ser
+
+
+def make_chart(title, groups, ws, stats, spec_rows, spec_cols, bounds, plot_layout):
+    charts = []
+    for i, g in enumerate(groups):
+        first, last = stats[g["title"]][0], stats[g["title"]][1]
+        grp = ScatterChart()
+        grp.scatterStyle = "lineMarker"
+        ser = Series(Reference(ws, min_col=g["load"], min_row=first, max_row=last),
+                     Reference(ws, min_col=g["rem"], min_row=first, max_row=last),
+                     title=g["legend"])
+        ser.smooth = True
+        ser.marker = Marker(symbol="none")
+        ser.graphicalProperties.line = LineProperties(
+            solidFill=COLORS[i % len(COLORS)], w=22000)
+        grp.series.append(ser)
+        charts.append(grp)
+
+    grp = ScatterChart()
+    grp.scatterStyle = "marker"
+    grp.series.append(spec_series(ws, spec_rows[0], spec_rows[1],
+                                  spec_cols[0], spec_cols[1]))
+    charts.append(grp)
+
+    chart = charts[0]
+    chart.title = title
+    chart.title.overlay = True
+    chart.style = 13
+    chart.layout = Layout(manualLayout=ManualLayout(**plot_layout))
+    chart.x_axis.title = "Remaining height (mm)"
+    chart.y_axis.title = "Load (N)"
+    for ax, pos, lo, hi, unit in ((chart.x_axis, "b", *bounds[0]),
+                                  (chart.y_axis, "l", *bounds[1])):
+        ax.delete = False
+        ax.axPos = pos
+        ax.crosses = "autoZero"
+        ax.tickLblPos = "nextTo"
+        ax.majorTickMark = "out"
+        ax.number_format = "0"
+        ax.scaling.min = lo
+        ax.scaling.max = hi
+        ax.minorUnit = None
+        ax.majorUnit = unit
+    chart.legend.position = "r"
+    chart.legend.overlay = False
+    chart.legend.layout = Layout(manualLayout=ManualLayout(**LEGEND_LAYOUT))
+    for extra in charts[1:]:
+        chart += extra
+    return chart
+
+
+def build_report(src_path, dst_path, h0, spec, sheet=None,
+                 title="L-D curve", zoom=None):
+    """Build the report workbook and return the evaluation payload."""
+    h0 = float(h0)
+    if not h0 > 0:
+        raise ReportError("自由高度必须大于 0")
+    spec = normalise_spec(spec)
+    zoom = dict(zoom or DEFAULT_ZOOM)
+
+    wb = load_workbook(src_path, data_only=False)
+    ws = wb[sheet] if sheet else wb.worksheets[0]
+
+    header_row, groups = detect_groups(ws)
+
+    stats = {}
+    for g in groups:
+        hdr = ws.cell(row=header_row, column=g["rem"])
+        hdr.value = "RemainingHeight"
+        copy_style(ws.cell(row=header_row, column=g["load"]), hdr)
+        hdr.number_format = "General"
+
+        rows = []
+        for r in range(header_row + 1, ws.max_row + 1):
+            p = ws.cell(row=r, column=g["pos"]).value
+            if not isinstance(p, (int, float)):
+                continue
+            l = ws.cell(row=r, column=g["load"]).value
+            p2 = round(p, 2)
+            l2 = round(l, 2) if isinstance(l, (int, float)) else l
+            for col, val in ((g["pos"], p2), (g["load"], l2),
+                             (g["rem"], round(h0 - p2, 2))):
+                cell = ws.cell(row=r, column=col)
+                cell.value = val
+                copy_style(ws.cell(row=r, column=g["load"]), cell)
+                cell.number_format = NUMFMT
+            rows.append(r)
+        if not rows:
+            raise ReportError(f"样件「{g['title']}」没有数值行")
+        stats[g["title"]] = (rows[0], rows[-1], len(rows))
+
+    start_col = ws.max_column + 1
+    ws.merge_cells(start_row=1, start_column=start_col,
+                   end_row=1, end_column=start_col + 2)
+    title_cell = ws.cell(row=1, column=start_col, value="Spec control points")
+    title_cell.font = Font(bold=True, size=12)
+    title_cell.alignment = Alignment(horizontal="left", vertical="center")
+
+    for i, text in enumerate(("No.", "H (mm)", "F (N)")):
+        cell = ws.cell(row=2, column=start_col + i, value=text)
+        cell.font = Font(bold=True)
+        cell.fill = HDR_FILL
+        cell.border = BOX
+        cell.alignment = CENTER
+
+    limits = []
+    for sp in spec:
+        for dh, df in ((-1, -1), (1, 1)):
+            limits.append((sp["no"],
+                           round(sp["h"] + dh * sp["h_tol"], 2),
+                           round(sp["f"] + df * sp["f_tol"], 2)))
+
+    for i, (no, h, f) in enumerate(limits):
+        r = 3 + i
+        for j, val in enumerate((no, h, f)):
+            cell = ws.cell(row=r, column=start_col + j, value=val)
+            cell.border = BOX
+            cell.alignment = CENTER
+
+    spec_first = 3
+    spec_last = spec_first + len(limits) - 1
+    spec_cols = (start_col + 1, start_col + 2)
+    for j in range(3):
+        ws.column_dimensions[get_column_letter(start_col + j)].width = 12
+
+    chart_row0 = 2 + 2 * len(spec)
+    col0 = start_col - 1
+
+    main_bounds = ((0, None, None), (0, None, None))
+    zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
+                   (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
+
+    ws.add_chart(make_chart(title, groups, ws, stats, (spec_first, spec_last),
+                            spec_cols, main_bounds, PLOT_LAYOUT),
+                 OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0),
+                               ext=XDRPositiveSize2D(cx=8640000, cy=4680000)))
+    ws.add_chart(make_chart(f"{title} (zoom)", groups, ws, stats,
+                            (spec_first, spec_last), spec_cols,
+                            zoom_bounds, ZOOM_LAYOUT),
+                 OneCellAnchor(_from=AnchorMarker(col=col0, row=chart_row0 + 27),
+                               ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
+
+    wb.save(dst_path)
+
+    # re-open and check the invariants before telling the caller it worked
+    check = load_workbook(dst_path, data_only=True)
+    cws = check[ws.title]
+    problems = []
+    for g in groups:
+        first, last = stats[g["title"]][0], stats[g["title"]][1]
+        for r in range(first, last + 1):
+            p = cws.cell(row=r, column=g["pos"]).value
+            rem = cws.cell(row=r, column=g["rem"]).value
+            if not isinstance(p, (int, float)):
+                continue
+            if round(p, 2) != p or not isinstance(rem, (int, float)) or round(rem, 2) != rem:
+                problems.append(f"{g['title']} r{r}: 不是两位小数")
+            elif abs(rem - round(h0 - p, 2)) > 1e-9:
+                problems.append(f"{g['title']} r{r}: 剩余高度不等于 H0-位移")
+    chart_count = len(cws._charts)
+    if chart_count != 2:
+        problems.append(f"图表数量异常：{chart_count}")
+
+    # payload for the UI
+    payload = dict(groups=[], spec=spec, results={}, zoom=zoom,
+                   h0=h0, limits=limits, problems=problems)
+    for g in groups:
+        pts = curve_points(ws, g, header_row + 1)
+        step = max(1, len(pts) // 500)
+        payload["groups"].append(dict(
+            name=g["title"],
+            legend=g["legend"],
+            points=len(pts),
+            curve=[[round(h, 2), round(f, 2)] for h, f in pts[::step]] +
+                  ([[round(pts[-1][0], 2), round(pts[-1][1], 2)]]
+                   if step > 1 else []),
+            max_disp=round(max(p[0] for p in pts), 2),
+            min_rem=round(min(p[0] for p in pts), 2),
+            peak_load=round(max(p[1] for p in pts), 2),
+        ))
+        payload["results"][g["title"]] = evaluate(pts, spec)
+    return payload
