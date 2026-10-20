@@ -76,36 +76,122 @@ def normalise_spec(spec):
     return out
 
 
+def _numeric_rows(ws, col, max_row):
+    return [r for r in range(1, max_row + 1)
+            if isinstance(ws.cell(row=r, column=col).value, (int, float))]
+
+
+def _position_like(ws, col, rows):
+    """Displacement columns move monotonically (up or down) and never flip back."""
+    vals = [ws.cell(row=r, column=col).value for r in rows]
+    if len(vals) < 2:
+        return False
+    up = sum(1 for a, b in zip(vals, vals[1:]) if b >= a - 1e-9)
+    down = sum(1 for a, b in zip(vals, vals[1:]) if b <= a + 1e-9)
+    steps = len(vals) - 1
+    return (up >= 0.95 * steps or down >= 0.95 * steps) and abs(vals[-1] - vals[0]) > 0
+
+
+HEADER_WORDS = ("position", "load", "remaining", "位置", "力值", "位移", "荷重", "载荷")
+
+
+def _looks_like_remaining(ws, col, first_row):
+    for r in range(max(1, first_row - 3), first_row):
+        v = ws.cell(row=r, column=col).value
+        if isinstance(v, str) and v.strip().lower().replace(" ", "") in (
+                "remainingheight", "剩余高度"):
+            return True
+    return False
+
+
+def _title_above(ws, col, first_row):
+    for r in range(first_row - 1, 0, -1):
+        v = ws.cell(row=r, column=col).value
+        if not (isinstance(v, str) and v.strip()):
+            continue
+        low = v.strip().lower().replace(" ", "")
+        if any(word in low for word in HEADER_WORDS):
+            continue          # a column header, not a sample title
+        return v.strip()
+    return None
+
+
 def detect_groups(ws):
-    header_row, best = None, 0
-    for r in range(1, min(ws.max_row, 30) + 1):
-        hits = 0
-        for c in range(1, ws.max_column + 1):
-            v = ws.cell(row=r, column=c).value
-            if isinstance(v, str) and v.strip().lower().replace(" ", "") == "positionvalue":
-                hits += 1
-        if hits > best:
-            header_row, best = r, hits
-    if not header_row:
-        raise ReportError("表里找不到 PositionValue 表头，可能不是仪器导出的原始记录")
+    """Find (position, load) column pairs from the data itself, not the headers.
+
+    Instrument exports differ in header text (PositionValue / 位置 / none at
+    all), so columns are classified by their values: a position column rises
+    monotonically, its neighbour is the load. Groups are then separated by
+    blank columns.
+    """
+    max_row = ws.max_row
+    if max_row < 2:
+        raise ReportError("工作表是空的")
+
+    profile = {c: _numeric_rows(ws, c, max_row)
+               for c in range(1, ws.max_column + 1)}
+    min_count = max(10, int(max_row * 0.05))
+    numeric_cols = [c for c in sorted(profile) if len(profile[c]) >= min_count]
+
+    if not numeric_cols:
+        raise ReportError(
+            "表里没有找到成列的数值数据；请确认上传的是仪器导出的原始记录，"
+            "且数据在第一个工作表里（不是截图或加密文件）")
+
+    # adjacent numeric columns form one run; each run is split into pairs
+    runs = []
+    for c in numeric_cols:
+        if runs and c == runs[-1][-1] + 1:
+            runs[-1].append(c)
+        else:
+            runs.append([c])
 
     groups = []
-    for c in range(1, ws.max_column + 1):
-        v = ws.cell(row=header_row, column=c).value
-        if not (isinstance(v, str) and v.strip().lower().replace(" ", "") == "positionvalue"):
-            continue
-        title = None
-        for rr in range(header_row - 1, 0, -1):
-            tv = ws.cell(row=rr, column=c).value
-            if isinstance(tv, str) and tv.strip():
-                title = tv.strip()
-                break
-        title = title or f"Sample {len(groups) + 1}"
-        groups.append(dict(pos=c, load=c + 1, rem=c + 2, title=title,
-                           legend=short_title(title)))
+    for run in runs:
+        i = 0
+        while i < len(run) - 1:
+            pos_c, load_c = run[i], run[i + 1]
+            common = [r for r in profile[pos_c] if r in set(profile[load_c])]
+            if (len(common) >= min_count
+                    and not _looks_like_remaining(ws, pos_c, common[0])
+                    and _position_like(ws, pos_c, common)):
+                first, last = common[0], common[-1]
+                title = _title_above(ws, pos_c, first) or f"Sample {len(groups) + 1}"
+                groups.append(dict(pos=pos_c, load=load_c, rem=pos_c + 2,
+                                   title=title, legend=short_title(title),
+                                   first_row=first, last_row=last))
+                i += 2
+            else:
+                i += 1
+
     if not groups:
-        raise ReportError("没有识别到任何样件数据列")
-    return header_row, groups
+        found = "、".join(get_column_letter(c) for c in numeric_cols[:8])
+        raise ReportError(
+            f"识别到数值列 {found}，但配不出「位移 + 力值」的组合。"
+            "请确认位移列是递增的，且与力值列相邻")
+
+    _make_room_for_remaining(ws, groups)
+    for g in groups:
+        g["header_row"] = g["first_row"] - 1 if g["first_row"] > 1 else None
+    return groups
+
+
+def _make_room_for_remaining(ws, groups):
+    """Give each group a RemainingHeight column without overwriting a neighbour."""
+    occupied = set()
+    for g in groups:
+        occupied.update((g["pos"], g["load"]))
+    for g in sorted(groups, key=lambda x: -x["pos"]):
+        target = g["pos"] + 2
+        if target in occupied:
+            ws.insert_cols(target)
+            for other in groups:
+                for key in ("pos", "load"):
+                    if other[key] >= target:
+                        other[key] += 1
+            occupied = {c + 1 if c >= target else c for c in occupied}
+        g["rem"] = target
+        occupied.add(target)
 
 
 def copy_style(frm, to):
@@ -273,17 +359,18 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     wb = load_workbook(src_path, data_only=False)
     ws = wb[sheet] if sheet else wb.worksheets[0]
 
-    header_row, groups = detect_groups(ws)
+    groups = detect_groups(ws)
 
     stats = {}
     for g in groups:
-        hdr = ws.cell(row=header_row, column=g["rem"])
-        hdr.value = "RemainingHeight"
-        copy_style(ws.cell(row=header_row, column=g["load"]), hdr)
-        hdr.number_format = "General"
+        if g["header_row"]:
+            hdr = ws.cell(row=g["header_row"], column=g["rem"])
+            hdr.value = "RemainingHeight"
+            copy_style(ws.cell(row=g["header_row"], column=g["load"]), hdr)
+            hdr.number_format = "General"
 
         rows = []
-        for r in range(header_row + 1, ws.max_row + 1):
+        for r in range(g["first_row"], g["last_row"] + 1):
             p = ws.cell(row=r, column=g["pos"]).value
             if not isinstance(p, (int, float)):
                 continue
@@ -377,7 +464,7 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     payload = dict(groups=[], spec=spec, results={}, zoom=zoom,
                    h0=h0, limits=limits, problems=problems)
     for g in groups:
-        pts = curve_points(ws, g, header_row + 1)
+        pts = curve_points(ws, g, g["first_row"])
         step = max(1, len(pts) // 500)
         payload["groups"].append(dict(
             name=g["title"],
