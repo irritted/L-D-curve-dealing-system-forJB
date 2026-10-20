@@ -92,7 +92,31 @@ def _position_like(ws, col, rows):
     return (up >= 0.95 * steps or down >= 0.95 * steps) and abs(vals[-1] - vals[0]) > 0
 
 
-HEADER_WORDS = ("position", "load", "remaining", "位置", "力值", "位移", "荷重", "载荷")
+HEADER_WORDS = ("position", "load", "remaining", "位置", "力值", "位移", "荷重", "载荷", "mm")
+
+
+def _merged_value(ws, row, col):
+    """Value of the top-left cell when (row, col) sits inside a merged range."""
+    for rng in ws.merged_cells.ranges:
+        if rng.min_row <= row <= rng.max_row and rng.min_col <= col <= rng.max_col:
+            return ws.cell(row=rng.min_row, column=rng.min_col).value
+    return None
+
+
+def _looks_like_header(text):
+    low = text.strip().lower().replace(" ", "")
+    if low in ("n", "(n)", "n)", "mm", "(mm)", "kn"):
+        return True
+    return any(word in low for word in HEADER_WORDS)
+
+
+def _row1_title(ws, pos_c):
+    """Sample names always live in the first row of the data sheet."""
+    for col in (pos_c, pos_c + 1):
+        for value in (ws.cell(row=1, column=col).value, _merged_value(ws, 1, col)):
+            if isinstance(value, str) and value.strip() and not _looks_like_header(value):
+                return value.strip()
+    return None
 
 
 def _looks_like_remaining(ws, col, first_row):
@@ -109,9 +133,8 @@ def _title_above(ws, col, first_row):
         v = ws.cell(row=r, column=col).value
         if not (isinstance(v, str) and v.strip()):
             continue
-        low = v.strip().lower().replace(" ", "")
-        if any(word in low for word in HEADER_WORDS):
-            continue          # a column header, not a sample title
+        if _looks_like_header(v):
+            continue          # a column header / unit, not a sample title
         return v.strip()
     return None
 
@@ -170,13 +193,24 @@ def _scan_groups(ws):
             hint_load = _header_hint(ws, load_c, first)
             if (_position_like(ws, pos_c, common)
                     or hint_pos == "pos" or hint_load == "load"):
-                title = _title_above(ws, pos_c, first) or f"Sample {len(groups) + 1}"
+                title = (_row1_title(ws, pos_c)
+                         or _title_above(ws, pos_c, first)
+                         or f"Sample {len(groups) + 1}")
                 groups.append(dict(pos=pos_c, load=load_c, rem=pos_c + 2,
                                    title=title, legend=short_title(title),
                                    first_row=first, last_row=last))
                 i += 2
             else:
                 i += 1
+
+    # two groups can carry the same title (e.g. one merged title across the
+    # sheet); make them unique so results are keyed safely
+    counts = {}
+    for g in groups:
+        counts[g["title"]] = counts.get(g["title"], 0) + 1
+        if counts[g["title"]] > 1:
+            g["title"] = f"{g['title']} ({counts[g['title']]})"
+            g["legend"] = short_title(g["title"])
     return groups
 
 
