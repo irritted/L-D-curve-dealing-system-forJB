@@ -329,9 +329,10 @@ def height_at(pts, f):
 def evaluate(pts, spec):
     """Is each tolerance box crossed by the curve?
 
-    A control point carries a tolerance on one axis only: a force band at an
-    exact remaining height, or a height band at an exact load. The matching
-    axis value is looked up on the curve so both directions can be reported.
+    A control point carries a tolerance on one axis only. The value on the
+    other axis is looked up on the curve, and it is only reported when that
+    axis actually has a tolerance — otherwise there is nothing to judge there
+    and the UI shows a dash.
     """
     out = []
     for sp in spec:
@@ -340,28 +341,37 @@ def evaluate(pts, spec):
         box_lo, box_hi = sp["f"] - sp["f_tol"], sp["f"] + sp["f_tol"]
         if h_lo > h_hi:
             out.append(dict(no=sp["no"], ok=False, f_at=None, f_range=None,
-                            h_at=None, h_ok=False,
+                            h_at=None,
+                            h_ok=False if sp["h_tol"] > 0 else None,
+                            box=[round(box_lo, 2), round(box_hi, 2)],
+                            note="曲线未到该高度",
                             reason="曲线没有到达这个剩余高度"))
             continue
         f_a, f_b = force_at(pts, h_lo), force_at(pts, h_hi)
         f_min, f_max = min(f_a, f_b), max(f_a, f_b)
         ok = not (f_max < box_lo or f_min > box_hi)
-        inside = pts[0][0] <= sp["h"] <= pts[-1][0]
-        at_nominal = force_at(pts, sp["h"]) if inside else None
 
-        # the remaining-height judgement only applies to height-band points
-        h_at = h_ok = None
+        # 只有该方向有公差时才给出"实测值"，否则没有判断依据
+        # （两个方向都没公差的点属于精确点，仍显示该高度处的力值）
+        f_at = None
+        if sp["f_tol"] > 0 or sp["h_tol"] == 0:
+            if pts[0][0] <= sp["h"] <= pts[-1][0]:
+                f_at = force_at(pts, sp["h"])
+
+        h_at = h_ok = note = None
         if sp["h_tol"] > 0:
             h_at = height_at(pts, sp["f"])
             h_ok = h_at is not None and abs(h_at - sp["h"]) <= sp["h_tol"] + 1e-9
             ok = ok and h_ok
+            if h_at is None:
+                note = "曲线未达到该力值"
 
         out.append(dict(no=sp["no"], ok=ok,
-                        f_at=round(at_nominal, 2) if at_nominal is not None else None,
+                        f_at=round(f_at, 2) if f_at is not None else None,
                         f_range=[round(f_min, 2), round(f_max, 2)],
-                        box=[round(box_lo, 2), round(box_hi, 2)],
+                        box=[round(round(box_lo, 2), 2), round(box_hi, 2)],
                         h_at=round(h_at, 2) if h_at is not None else None,
-                        h_ok=h_ok,
+                        h_ok=h_ok, note=note,
                         reason=None))
     return out
 

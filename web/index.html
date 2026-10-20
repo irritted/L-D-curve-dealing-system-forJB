@@ -546,19 +546,26 @@ function renderResult(out){
     const rs = p.results[g.name];
     rs.forEach((r,i)=>{
       const sp = p.spec[i];
-      const box = `[${fmt(r.box? r.box[0]:sp.f-sp.f_tol)}, ${fmt(r.box? r.box[1]:sp.f+sp.f_tol)}] N`;
+      // 只有该方向有公差时才显示"实测值"，否则没有判断依据，显示破折号
+      let fCell = '<span class="muted">—</span>';
+      if (r.f_at !== null && r.f_at !== undefined){
+        fCell = fmt(r.f_at) + ' N';
+      } else if (sp.f_tol > 0){
+        fCell = '<span class="fail">未到该高度</span>';
+      }
+
       let hCell = '<span class="muted">—</span>';
-      if (r.h_ok !== null && r.h_ok !== undefined){
-        if (r.h_at === null){
-          hCell = '<span class="fail">未达到该力值</span>';
-        } else {
+      if (r.h_ok === true || r.h_ok === false){
+        if (r.h_at !== null && r.h_at !== undefined){
           hCell = `<span class="${r.h_ok?'pass':'fail'}">${fmt(r.h_at)} mm ${r.h_ok?'✓':'✗'}</span>`;
+        } else {
+          hCell = `<span class="fail">${escapeHtml(r.note || '未达到该力值')}</span>`;
         }
       }
       html += `<tr><td>${i===0?g.name:''}</td><td>#${r.no}</td>
         <td>${sp.h}${sp.h_tol?' ± '+sp.h_tol:''}</td>
         <td>${fmt(sp.f)}${sp.f_tol?' ± '+sp.f_tol:''}</td>
-        <td>${r.f_at===null?'—':fmt(r.f_at)+' N'}</td>
+        <td>${fCell}</td>
         <td>${hCell}</td>
         <td class="${r.ok?'pass':'fail'}">${r.ok?'PASS':'FAIL'}</td></tr>`;
     });
@@ -567,6 +574,7 @@ function renderResult(out){
   if (p.problems && p.problems.length){
     html += `<p class="muted" style="color:#b42318">校验提示：${p.problems.slice(0,3).join('；')}</p>`;
   }
+  html += '<p class="muted">— 表示该控制点在这个方向没有公差，不做判断。</p>';
   $('verdicts').innerHTML = html;
 
   drawChart($('mainChart'), p, 'L-D curve', 0, null, 0, null);
