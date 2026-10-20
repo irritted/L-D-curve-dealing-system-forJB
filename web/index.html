@@ -61,6 +61,11 @@
   .schip:hover{background:#f2f4f7}
   .schip.off{opacity:.45;background:#f2f4f7;text-decoration:line-through}
   .schip .dot{width:12px;height:3px;border-radius:2px;display:inline-block}
+  .axisctl{display:flex;gap:6px;align-items:center;justify-content:center;
+           margin-top:6px;font-size:12px;color:#475467;flex-wrap:wrap}
+  .axisctl input{width:76px;padding:3px 7px;font-size:12px;border:1px solid var(--line);
+                 border-radius:6px;color:#1f2328}
+  .axisctl .cap{font-weight:600;color:#344054}
   .chartbox{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
   svg{width:100%;height:auto;display:block}
   .muted{color:var(--muted);font-size:12px}
@@ -196,12 +201,36 @@
     </div>
     <div class="charts" style="margin-top:16px">
       <div class="chartbox"><svg id="mainChart" viewBox="0 0 900 420" role="img"></svg></div>
-      <div class="chartbox"><svg id="zoomChart" viewBox="0 0 900 360" role="img"></svg></div>
+      <div class="chartbox">
+        <svg id="zoomChart" viewBox="0 0 900 360" role="img"></svg>
+        <div class="axisctl" id="ldZoomCtl">
+          <span class="cap">X</span>
+          <input id="ldz-x0" type="number" step="1" title="横坐标最小值">
+          <span>~</span>
+          <input id="ldz-x1" type="number" step="1" title="横坐标最大值">
+          <span class="cap">Y</span>
+          <input id="ldz-y0" type="number" step="1" title="纵坐标最小值">
+          <span>~</span>
+          <input id="ldz-y1" type="number" step="1" title="纵坐标最大值">
+          <button class="btn" type="button" id="ldzReset" style="padding:3px 10px;font-size:12px">重置</button>
+        </div>
+      </div>
       <div class="chartbox" id="stiffBox" hidden>
         <svg id="stiffChart" viewBox="0 0 900 420" role="img"></svg>
       </div>
       <div class="chartbox" id="stiffZoomBox" hidden>
         <svg id="stiffZoomChart" viewBox="0 0 900 360" role="img"></svg>
+        <div class="axisctl" id="stiffZoomCtl">
+          <span class="cap">X</span>
+          <input id="stz-x0" type="number" step="1" title="横坐标最小值">
+          <span>~</span>
+          <input id="stz-x1" type="number" step="1" title="横坐标最大值">
+          <span class="cap">Y</span>
+          <input id="stz-y0" type="number" step="1" title="纵坐标最小值">
+          <span>~</span>
+          <input id="stz-y1" type="number" step="1" title="纵坐标最大值">
+          <button class="btn" type="button" id="stzReset" style="padding:3px 10px;font-size:12px">重置</button>
+        </div>
       </div>
     </div>
     <div class="actions">
@@ -710,9 +739,76 @@ function renderResult(out){
   $('verdicts').innerHTML = html;
 
   lastP = p;
+  zoomDefaults.ld = {x0: p.zoom.x_min, x1: p.zoom.x_max,
+                     y0: p.zoom.y_min, y1: p.zoom.y_max};
+  zoomDefaults.stiff = p.stiffness
+    ? {x0: p.stiffness.zoom[0], x1: p.stiffness.zoom[1],
+       y0: p.stiffness.zoom[2], y1: p.stiffness.zoom[3]}
+    : null;
+  zoomWindows.ld = {...zoomDefaults.ld};
+  zoomWindows.stiff = zoomDefaults.stiff ? {...zoomDefaults.stiff} : null;
+  syncZoomInputs();
   renderSeriesBar();
   redrawCharts();
 }
+
+// ---- zoom windows (editable per chart) ----
+let zoomDefaults = {ld: null, stiff: null};
+let zoomWindows = {ld: null, stiff: null};
+
+function zoomInputs(key){
+  const p = key === 'ld' ? 'ldz' : 'stz';
+  return {
+    x0: $(p + '-x0'), x1: $(p + '-x1'), y0: $(p + '-y0'), y1: $(p + '-y1')
+  };
+}
+
+function syncZoomInputs(){
+  for (const key of ['ld', 'stiff']){
+    const ctl = $(key === 'ld' ? 'ldZoomCtl' : 'stiffZoomCtl');
+    const w = zoomWindows[key];
+    if (!ctl) continue;
+    if (!w){ ctl.hidden = true; continue; }
+    ctl.hidden = false;
+    const inp = zoomInputs(key);
+    inp.x0.value = w.x0;
+    inp.x1.value = w.x1;
+    inp.y0.value = w.y0;
+    inp.y1.value = w.y1;
+    for (const el of [inp.x0, inp.x1, inp.y0, inp.y1]) el.style.borderColor = '';
+  }
+}
+
+function applyZoomInputs(key){
+  const inp = zoomInputs(key);
+  const x0 = Number(inp.x0.value), x1 = Number(inp.x1.value);
+  const y0 = Number(inp.y0.value), y1 = Number(inp.y1.value);
+  let bad = false;
+  inp.x1.style.borderColor = ''; inp.y1.style.borderColor = '';
+  if (![x0, x1, y0, y1].every(Number.isFinite)) bad = true;
+  if (x1 <= x0){ inp.x1.style.borderColor = '#b42318'; bad = true; }
+  if (y1 <= y0){ inp.y1.style.borderColor = '#b42318'; bad = true; }
+  if (bad) return false;
+  zoomWindows[key] = {x0, x1, y0, y1};
+  redrawCharts();
+  return true;
+}
+
+function resetZoom(key){
+  zoomWindows[key] = zoomDefaults[key] ? {...zoomDefaults[key]} : null;
+  syncZoomInputs();
+  redrawCharts();
+}
+
+for (const key of ['ld', 'stiff']){
+  const inp = zoomInputs(key);
+  for (const el of [inp.x0, inp.x1, inp.y0, inp.y1]){
+    el.addEventListener('change', () => applyZoomInputs(key));
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') applyZoomInputs(key); });
+  }
+}
+$('ldzReset').addEventListener('click', () => resetZoom('ld'));
+$('stzReset').addEventListener('click', () => resetZoom('stiff'));
 
 function renderSeriesBar(){
   const box = $('seriesChips');
@@ -746,18 +842,21 @@ function redrawCharts(){
   const p = lastP;
   if (!p) return;
   drawChart($('mainChart'), p, 'L-D curve', 0, null, 0, null);
-  const z = p.zoom;
-  drawChart($('zoomChart'), p, 'L-D curve (zoom)', z.x_min, z.x_max, z.y_min, z.y_max);
+  const lz = zoomWindows.ld || {x0: p.zoom.x_min, x1: p.zoom.x_max,
+                                y0: p.zoom.y_min, y1: p.zoom.y_max};
+  drawChart($('zoomChart'), p, 'L-D curve (zoom)', lz.x0, lz.x1, lz.y0, lz.y1);
 
   const hasStiff = !!(p.stiffness && p.stiffness.curves && Object.keys(p.stiffness.curves).length);
   $('stiffBox').hidden = !hasStiff;
   $('stiffZoomBox').hidden = !hasStiff;
+  $('stiffZoomCtl').hidden = !hasStiff;
   if (hasStiff){
     const label = p.stiffness.method === 'tangent' ? '切线刚度' : '割线刚度';
     drawChart($('stiffChart'), p, `Stiffness curve（${label}）`, 0, null, 0, null, 'stiff');
-    const sz = p.stiffness.zoom;
+    const sz = zoomWindows.stiff || {x0: p.stiffness.zoom[0], x1: p.stiffness.zoom[1],
+                                     y0: p.stiffness.zoom[2], y1: p.stiffness.zoom[3]};
     drawChart($('stiffZoomChart'), p, `Stiffness curve (zoom)（${label}）`,
-              sz[0], sz[1], sz[2], sz[3], 'stiff');
+              sz.x0, sz.x1, sz.y0, sz.y1, 'stiff');
   }
 }
 
