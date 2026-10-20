@@ -662,7 +662,14 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                      OneCellAnchor(_from=AnchorMarker(col=col0, row=base + 27),
                                    ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
         stiff_info = {"method": stiffness["method"],
-                      "zoom": [x_min, x_max, y_min, y_max]}
+                      "zoom": [x_min, x_max, y_min, y_max],
+                      "curves": {}}
+        for g, data in zip(groups, curves):
+            pts = [(h, k) for h, k in data if k is not None]
+            step = max(1, len(pts) // 500)
+            stiff_info["curves"][g["title"]] = [
+                [round(h, 2), round(k, 2)] for h, k in pts[::step]
+            ]
 
     wb.save(dst_path)
 
