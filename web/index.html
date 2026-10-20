@@ -536,6 +536,7 @@ function renderResult(out){
     <span class="chip">${total} 个数据点</span>
     <span class="chip">H0 = ${p.h0} mm</span>
     <span class="chip">${p.spec.length} 个控制点</span>
+    ${p.sheet ? `<span class="chip">工作表：${p.sheet}</span>` : ''}
     <span class="chip" style="background:${bad?'#fdecea':'#e7f6ee'};color:${bad?'#b42318':'#0f7b3e'}">
       判定 ${bad ? bad + ' 处不合格' : '全部合格'}</span>`;
 

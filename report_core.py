@@ -116,27 +116,32 @@ def _title_above(ws, col, first_row):
     return None
 
 
-def detect_groups(ws):
-    """Find (position, load) column pairs from the data itself, not the headers.
+def _header_hint(ws, col, first_row):
+    """Guess a column's role from unit/name text above the data ("mm", "N")."""
+    for r in range(max(1, first_row - 4), first_row):
+        v = ws.cell(row=r, column=col).value
+        if not isinstance(v, str):
+            continue
+        t = v.strip().lower()
+        if "mm" in t or "位移" in v or "position" in t:
+            return "pos"
+        if "力" in v or "load" in t or "(n" in t or "n)" in t:
+            return "load"
+    return None
 
-    Instrument exports differ in header text (PositionValue / 位置 / none at
-    all), so columns are classified by their values: a position column rises
-    monotonically, its neighbour is the load. Groups are then separated by
-    blank columns.
-    """
+
+def _scan_groups(ws):
+    """Column pairs (position, load) found from the values, without editing."""
     max_row = ws.max_row
     if max_row < 2:
-        raise ReportError("工作表是空的")
+        return []
 
     profile = {c: _numeric_rows(ws, c, max_row)
                for c in range(1, ws.max_column + 1)}
     min_count = max(10, int(max_row * 0.05))
     numeric_cols = [c for c in sorted(profile) if len(profile[c]) >= min_count]
-
     if not numeric_cols:
-        raise ReportError(
-            "表里没有找到成列的数值数据；请确认上传的是仪器导出的原始记录，"
-            "且数据在第一个工作表里（不是截图或加密文件）")
+        return []
 
     # adjacent numeric columns form one run; each run is split into pairs
     runs = []
@@ -152,10 +157,19 @@ def detect_groups(ws):
         while i < len(run) - 1:
             pos_c, load_c = run[i], run[i + 1]
             common = [r for r in profile[pos_c] if r in set(profile[load_c])]
-            if (len(common) >= min_count
-                    and not _looks_like_remaining(ws, pos_c, common[0])
-                    and _position_like(ws, pos_c, common)):
-                first, last = common[0], common[-1]
+            if len(common) < min_count:
+                i += 1
+                continue
+            first, last = common[0], common[-1]
+            if _looks_like_remaining(ws, pos_c, first):
+                i += 1
+                continue
+            # the first column of a group is the displacement, the second the
+            # load; a monotonic column or a mm/N header confirms the pair
+            hint_pos = _header_hint(ws, pos_c, first)
+            hint_load = _header_hint(ws, load_c, first)
+            if (_position_like(ws, pos_c, common)
+                    or hint_pos == "pos" or hint_load == "load"):
                 title = _title_above(ws, pos_c, first) or f"Sample {len(groups) + 1}"
                 groups.append(dict(pos=pos_c, load=load_c, rem=pos_c + 2,
                                    title=title, legend=short_title(title),
@@ -163,17 +177,49 @@ def detect_groups(ws):
                 i += 2
             else:
                 i += 1
+    return groups
 
-    if not groups:
-        found = "、".join(get_column_letter(c) for c in numeric_cols[:8])
-        raise ReportError(
-            f"识别到数值列 {found}，但配不出「位移 + 力值」的组合。"
-            "请确认位移列是递增的，且与力值列相邻")
 
+def _finalise(ws, groups):
     _make_room_for_remaining(ws, groups)
     for g in groups:
         g["header_row"] = g["first_row"] - 1 if g["first_row"] > 1 else None
     return groups
+
+
+def detect_groups(ws):
+    """Column pairs for one sheet; raises when nothing usable is found."""
+    groups = _scan_groups(ws)
+    if not groups:
+        profile = {c: _numeric_rows(ws, c, ws.max_row)
+                   for c in range(1, ws.max_column + 1)}
+        min_count = max(10, int(ws.max_row * 0.05))
+        numeric_cols = [c for c in sorted(profile) if len(profile[c]) >= min_count]
+        if not numeric_cols:
+            raise ReportError(
+                "表里没有找到成列的数值数据；请确认上传的是仪器导出的原始记录"
+                "（不是截图或加密文件）")
+        found = "、".join(get_column_letter(c) for c in numeric_cols[:8])
+        raise ReportError(
+            f"识别到数值列 {found}，但配不出「位移 + 力值」的组合。"
+            "请确认每组第一列是位移、第二列是力值，且两者相邻")
+
+    return _finalise(ws, groups)
+
+
+def pick_data_sheet(wb, sheet=None):
+    """Return (worksheet, groups) for the sheet that holds the test data."""
+    if sheet:
+        ws = wb[sheet]
+        return ws, detect_groups(ws)
+    for ws in wb.worksheets:
+        groups = _scan_groups(ws)
+        if groups:
+            _finalise(ws, groups)
+            return ws, groups
+    raise ReportError(
+        "所有工作表里都没有找到可用的测试数据；每组需要两列相邻数据："
+        "第一列位移、第二列力值")
 
 
 def _make_room_for_remaining(ws, groups):
@@ -357,9 +403,12 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     zoom = dict(zoom or DEFAULT_ZOOM)
 
     wb = load_workbook(src_path, data_only=False)
-    ws = wb[sheet] if sheet else wb.worksheets[0]
-
-    groups = detect_groups(ws)
+    ws, groups = pick_data_sheet(wb, sheet)
+    sheet_name = ws.title
+    # 只保留带测试数据的那张表，其它工作表直接删掉
+    for other in list(wb.worksheets):
+        if other is not ws:
+            wb.remove(other)
 
     stats = {}
     for g in groups:
@@ -462,7 +511,7 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
 
     # payload for the UI
     payload = dict(groups=[], spec=spec, results={}, zoom=zoom,
-                   h0=h0, limits=limits, problems=problems)
+                   h0=h0, limits=limits, problems=problems, sheet=sheet_name)
     for g in groups:
         pts = curve_points(ws, g, g["first_row"])
         step = max(1, len(pts) // 500)
