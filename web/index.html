@@ -250,25 +250,54 @@ function renumber(){
     tr.querySelector('.no').textContent = i+1;
   });
 }
-function readSpec(){  const rows = [...$('specTable').querySelectorAll('tbody tr')];
+function captureSpecRaw(){
+  return [...$('specTable').querySelectorAll('tbody tr')].map(tr => ({
+    h: tr.querySelector('.h').value,
+    ht: tr.querySelector('.ht').value,
+    f: tr.querySelector('.f').value,
+    ft: tr.querySelector('.ft').value
+  }));
+}
+
+function specFromRows(rows, allowEmpty){
   const spec = [];
-  for (const tr of rows){
-    const h = tr.querySelector('.h').value, f = tr.querySelector('.f').value;
-    if (h === '' && f === '') continue;
-    const no = tr.querySelector('.no').textContent;
-    if (h === '' || f === '') throw new Error(`第 ${no} 个控制点的 H 和 F 都要填`);
-    const ht = Number(tr.querySelector('.ht').value || 0);
-    const ft = Number(tr.querySelector('.ft').value || 0);
+  rows.forEach((r, i) => {
+    if (r.h === '' && r.f === '') return;
+    const no = i + 1;
+    const xName = axisMode() === 'displacement' ? 'D' : 'H';
+    if (r.h === '' || r.f === '') throw new Error(`第 ${no} 个控制点的 ${xName} 和 F 都要填`);
+    const ht = Number(r.ht || 0);
+    const ft = Number(r.ft || 0);
     if (ht < 0 || ft < 0) throw new Error(`第 ${no} 个控制点的公差不能是负数`);
     if (ht > 0 && ft > 0){
-      throw new Error(`第 ${no} 个控制点同时填了力公差和剩余高度公差；` +
+      throw new Error(`第 ${no} 个控制点同时填了力公差和${xName === 'D' ? '位移' : '剩余高度'}公差；` +
                       `一行只能给一个方向的公差，请删掉其中一个`);
     }
-    spec.push({h:Number(h), h_tol:ht, f:Number(f), f_tol:ft});
-  }
-  if (!spec.length) throw new Error('至少填一个 Spec 控制点');
+    spec.push({h:Number(r.h), h_tol:ht, f:Number(r.f), f_tol:ft});
+  });
+  if (!spec.length && !allowEmpty) throw new Error('至少填一个 Spec 控制点');
   return spec;
 }
+
+function readSpec(){ return specFromRows(captureSpecRaw()); }
+
+function setSpecRowsRaw(rows){
+  const tb = $('specTable').querySelector('tbody');
+  tb.innerHTML = '';
+  const list = (rows && rows.length) ? rows : [{h:'', ht:'', f:'', ft:''}];
+  list.forEach(r => addSpecRow(r.h, r.ht, r.f, r.ft));
+}
+
+const rowsFromSpec = (spec) => (spec || []).map(s => ({
+  h: (s.h === undefined || s.h === null) ? '' : String(s.h),
+  ht: s.h_tol ? String(s.h_tol) : '',
+  f: (s.f === undefined || s.f === null) ? '' : String(s.f),
+  ft: s.f_tol ? String(s.f_tol) : ''
+}));
+
+// 两套 Spec 各存一份：切换横坐标时互不覆盖
+let specBuffers = {remaining: [], displacement: []};
+let currentAxis = 'remaining';
 
 // ---- axis mode (remaining height / displacement) ----
 function axisMode(){
@@ -288,9 +317,19 @@ function updateAxisUI(){
       '同一行<b>只能填一种公差</b>：要么给力公差（该高度上的力值范围），要么给剩余高度公差（该力值下的高度范围）。';
 }
 
+function switchAxis(next){
+  if (next === currentAxis) return;
+  specBuffers[currentAxis] = captureSpecRaw();
+  currentAxis = next;
+  setSpecRowsRaw(specBuffers[next]);
+  updateAxisUI();
+  updateProjectUI();
+}
+
 document.querySelectorAll('input[name="axisMode"]').forEach(el =>
-  el.addEventListener('change', updateAxisUI));
+  el.addEventListener('change', () => switchAxis(axisMode())));
 updateAxisUI();
+specBuffers.remaining = captureSpecRaw();
 
 // ---- stiffness options ----
 $('stiffEnabled').addEventListener('change', e => {
@@ -308,7 +347,7 @@ let projects = [], currentProject = '', savedSnapshot = null, modalResolve = nul
 
 const escapeHtml = s => String(s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const snapshotOf = (h0, spec) => JSON.stringify({h0: Number(h0), spec});
+const snapshotOf = (h0, state) => JSON.stringify({h0: Number(h0), spec: state});
 
 async function api(path, body){
   const res = await fetch(path, body
@@ -323,11 +362,9 @@ async function api(path, body){
   return data;
 }
 
-function setSpecRows(spec){
-  const tb = $('specTable').querySelector('tbody');
-  tb.innerHTML = '';
-  const rows = (spec && spec.length) ? spec : [{h:'', h_tol:'', f:'', f_tol:''}];
-  rows.forEach(s => addSpecRow(s.h, s.h_tol || '', s.f, s.f_tol || ''));
+function specState(){
+  specBuffers[currentAxis] = captureSpecRaw();      // 当前表格优先
+  return {remaining: specBuffers.remaining, displacement: specBuffers.displacement};
 }
 
 function paramsNow(){
@@ -337,9 +374,9 @@ function paramsNow(){
 }
 
 function isDirty(){
+  if (!savedSnapshot) return true;
   try {
-    const p = paramsNow();
-    return !savedSnapshot || snapshotOf(p.h0, p.spec) !== savedSnapshot;
+    return snapshotOf($('h0').value, specState()) !== savedSnapshot;
   } catch(_) { return true; }
 }
 
@@ -357,9 +394,13 @@ function applyProject(name){
     currentProject = ''; savedSnapshot = null; updateProjectUI(); return;
   }
   $('h0').value = p.h0;
-  setSpecRows(p.spec);
+  const spec = p.spec || {remaining: [], displacement: []};
+  specBuffers.remaining = rowsFromSpec(spec.remaining);
+  specBuffers.displacement = rowsFromSpec(spec.displacement);
+  setSpecRowsRaw(specBuffers[currentAxis]);
   currentProject = p.name;
-  savedSnapshot = snapshotOf(p.h0, p.spec);
+  savedSnapshot = snapshotOf(p.h0, {remaining: specBuffers.remaining,
+                                    displacement: specBuffers.displacement});
   updateProjectUI();
 }
 
@@ -381,8 +422,16 @@ async function refreshProjects(keep){
 
 async function saveProjectAs(name, overwrite){
   const p = paramsNow();
+  const state = specState();
+  const spec = {
+    remaining: specFromRows(state.remaining, true),
+    displacement: specFromRows(state.displacement, true)
+  };
+  if (!spec.remaining.length && !spec.displacement.length){
+    throw new Error('至少填一个 Spec 控制点');
+  }
   const data = await api('/api/projects/save',
-    {name, h0: p.h0, spec: p.spec, overwrite: !!overwrite});
+    {name, h0: p.h0, spec, overwrite: !!overwrite});
   await refreshProjects(name);
   return data.project;
 }

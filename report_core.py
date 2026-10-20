@@ -398,22 +398,29 @@ def force_at(pts, h):
 
 
 def height_at(pts, f):
-    """Remaining height at which the curve reaches load f (inverse lookup)."""
+    """x at which the curve reaches load f (inverse lookup).
+
+    Works for both chart orientations: points sorted by remaining height make
+    the load fall with x, points sorted by displacement make it rise.
+    """
     if not pts:
         return None
-    if f > pts[0][1] + 1e-9:      # the curve never reaches this load
+    i_max = max(range(len(pts)), key=lambda i: pts[i][1])
+    i_min = min(range(len(pts)), key=lambda i: pts[i][1])
+    f_max, f_min = pts[i_max][1], pts[i_min][1]
+    if f > f_max + 1e-9:            # the curve never reaches this load
         return None
-    if f >= pts[0][1]:
-        return pts[0][0]
-    if f <= pts[-1][1]:
-        return pts[-1][0]
-    for (h1, f1), (h2, f2) in zip(pts, pts[1:]):
-        lo, hi = (f2, f1) if f2 < f1 else (f1, f2)
+    if f >= f_max - 1e-9:
+        return pts[i_max][0]
+    if f <= f_min + 1e-9:
+        return pts[i_min][0]
+    for (x1, f1), (x2, f2) in zip(pts, pts[1:]):
+        lo, hi = (f1, f2) if f1 <= f2 else (f2, f1)
         if lo <= f <= hi:
             if f1 == f2:
-                return h1
+                return x1
             t = (f - f1) / (f2 - f1)
-            return h1 + t * (h2 - h1)
+            return x1 + t * (x2 - x1)
     return None
 
 

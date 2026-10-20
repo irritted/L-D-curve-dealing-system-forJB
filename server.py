@@ -78,6 +78,23 @@ def cleanup_pending():
 
 
 # ---------------------------------------------------------------- projects --
+AXES = ("remaining", "displacement")
+
+
+def split_spec(spec):
+    """Normalise a project's spec: old flat list or new {axis: [...]} mapping."""
+    out = {axis: [] for axis in AXES}
+    if isinstance(spec, dict):
+        for axis in AXES:
+            value = spec.get(axis)
+            if isinstance(value, list):
+                out[axis] = value
+    elif isinstance(spec, list):
+        # legacy record: the single list was entered in remaining-height units
+        out["remaining"] = spec
+    return out
+
+
 def load_projects():
     with PROJECTS_LOCK:
         try:
@@ -86,7 +103,13 @@ def load_projects():
         except (OSError, ValueError):
             return []
     items = data.get("projects", []) if isinstance(data, dict) else []
-    return [p for p in items if isinstance(p, dict) and p.get("name")]
+    out = []
+    for p in items:
+        if isinstance(p, dict) and p.get("name"):
+            p = dict(p)
+            p["spec"] = split_spec(p.get("spec"))
+            out.append(p)
+    return out
 
 
 def save_projects(items):
@@ -200,7 +223,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": "项目名称不要超过 60 个字"})
         if h0 <= 0:
             return self._json(400, {"ok": False, "error": "自由高度必须大于 0"})
-        if not isinstance(spec, list) or not spec:
+        spec = split_spec(req.get("spec"))
+        if not any(spec[axis] for axis in AXES):
             return self._json(400, {"ok": False, "error": "至少需要一个 Spec 控制点"})
 
         items = load_projects()
