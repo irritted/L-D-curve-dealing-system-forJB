@@ -660,16 +660,17 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     chart_row0 = 2 + 2 * len(spec)
     col0 = start_col - 1
 
-    # 总览图横轴从数据的起点开始（上界仍交给 Excel 自动）
-    data_x_min = None
+    # 总览图横轴：数据起点那一端固定在数据端点，另一端交给 Excel 自动
+    # （剩余高度模式的起点在右端=自由高度，位移模式在左端=0）
+    data_x = []
     for g in groups:
         pts = curve_points(ws, g, g["first_row"], x_key)
         if pts:
-            lo = pts[0][0]
-            data_x_min = lo if data_x_min is None else min(data_x_min, lo)
-    main_xmin = math.floor(data_x_min) if data_x_min is not None else 0
+            data_x.append(pts[0][0])
+            data_x.append(pts[-1][0])
+    main_xmax = math.ceil(max(data_x)) if data_x else None
 
-    main_bounds = ((main_xmin, None, None), (0, None, None))
+    main_bounds = ((None, main_xmax, None), (0, None, None))
     if axis == "remaining":
         zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
                        (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))

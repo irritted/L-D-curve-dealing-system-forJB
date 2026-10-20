@@ -898,8 +898,11 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const xs = series.flatMap(s=>s.points.map(pt=>pt[0]));
   const ys = series.flatMap(s=>s.points.map(pt=>pt[1]));
   if (!xs.length){ svg.innerHTML = ''; return; }
-  let x0 = xmin !== null ? xmin : Math.floor(Math.min(...xs));
-  let x1 = xmax !== null ? xmax : Math.max(120, Math.ceil(Math.max(...xs)/10)*10);
+  // 横轴：一端固定在"数据起点"，另一端贴数据末端
+  // 剩余高度模式数据起点在右端（自由高度），位移模式在左端（0）
+  const isDisp = (p.axis === 'displacement');
+  let x0 = xmin !== null ? xmin : (isDisp ? Math.floor(Math.min(...xs)) : 0);
+  let x1 = xmax !== null ? xmax : Math.ceil(Math.max(...xs) + 1e-9);
   let y0 = ymin !== null ? ymin : 0;
   let y1 = ymax !== null ? ymax
            : isStiff ? Math.max(250, Math.ceil(Math.max(...ys)/500)*500)
@@ -925,14 +928,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   s += `<text transform="translate(18 ${m.t+ih/2}) rotate(-90)" text-anchor="middle" font-size="12" fill="#344054">${isStiff ? 'Stiffness (N/mm)' : 'Load (N)'}</text>`;
 
   if (!isStiff){
-    // tolerance bands: dashed segment between the two limits of each point
-    for (const [no,h,f] of p.limits){
-      const sp = p.spec[no-1];
-      const lo = [sp.h - sp.h_tol, sp.f - sp.f_tol];
-      const hi = [sp.h + sp.h_tol, sp.f + sp.f_tol];
-      body += `<line x1="${X(lo[0])}" y1="${Y(lo[1])}" x2="${X(hi[0])}" y2="${Y(hi[1])}"
-             stroke="#98a2b3" stroke-width="1" stroke-dasharray="3 3"/>`;
-    }
+    // 只画 Spec 上下限圆点，不画它们之间的虚线
     for (const [no,h,f] of p.limits){
       body += `<circle cx="${X(h)}" cy="${Y(f)}" r="4.2" fill="#000"/>`;
     }
