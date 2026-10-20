@@ -54,6 +54,13 @@
   .pass{color:var(--ok);font-weight:700}
   .fail{color:var(--bad);font-weight:700}
   .charts{display:grid;gap:14px}
+  .seriesbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  .schip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+         border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;
+         background:#fff;color:#344054;user-select:none}
+  .schip:hover{background:#f2f4f7}
+  .schip.off{opacity:.45;background:#f2f4f7;text-decoration:line-through}
+  .schip .dot{width:12px;height:3px;border-radius:2px;display:inline-block}
   .chartbox{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
   svg{width:100%;height:auto;display:block}
   .muted{color:var(--muted);font-size:12px}
@@ -177,6 +184,12 @@
     <h2>3. 结果</h2>
     <div id="chips" class="chips"></div>
     <div id="verdicts"></div>
+    <div id="seriesBar" class="seriesbar" hidden>
+      <span class="muted">显示曲线：</span>
+      <span id="seriesChips" style="display:contents"></span>
+      <button class="btn" type="button" id="seriesAll" style="padding:3px 10px;font-size:12px">全部</button>
+      <button class="btn" type="button" id="seriesNone" style="padding:3px 10px;font-size:12px">清空</button>
+    </div>
     <div class="charts" style="margin-top:16px">
       <div class="chartbox"><svg id="mainChart" viewBox="0 0 900 420" role="img"></svg></div>
       <div class="chartbox"><svg id="zoomChart" viewBox="0 0 900 360" role="img"></svg></div>
@@ -209,8 +222,10 @@
 </div>
 
 <script>
-const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0'];
+const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0',
+                     '#B26A00','#0F766E','#BE185D','#4B5563'];
 let pickedFile = null, lastPayload = null, clipSeq = 0;
+let lastP = null, visibleSeries = new Set();
 
 const $ = id => document.getElementById(id);
 
@@ -616,11 +631,46 @@ function renderResult(out){
   html += '<p class="muted">— 表示该控制点在这个方向没有公差，不做判断。</p>';
   $('verdicts').innerHTML = html;
 
+  lastP = p;
+  renderSeriesBar();
+  redrawCharts();
+}
+
+function renderSeriesBar(){
+  const box = $('seriesChips');
+  visibleSeries = new Set(lastP.groups.map(g => g.name));
+  box.innerHTML = '';
+  lastP.groups.forEach((g, i) => {
+    const el = document.createElement('span');
+    el.className = 'schip';
+    el.innerHTML = `<span class="dot" style="background:${SPEC_COLORS[i % SPEC_COLORS.length]}"></span>` +
+                   `<span>${escapeHtml(g.legend)}</span>`;
+    el.title = '点击显示 / 隐藏这条曲线';
+    el.onclick = () => {
+      if (visibleSeries.has(g.name)) visibleSeries.delete(g.name);
+      else visibleSeries.add(g.name);
+      el.classList.toggle('off', !visibleSeries.has(g.name));
+      redrawCharts();
+    };
+    box.appendChild(el);
+  });
+  $('seriesBar').hidden = false;
+}
+
+function setAllSeries(on){
+  visibleSeries = new Set(on ? lastP.groups.map(g => g.name) : []);
+  [...document.querySelectorAll('#seriesChips .schip')]
+    .forEach(el => el.classList.toggle('off', !on));
+  redrawCharts();
+}
+
+function redrawCharts(){
+  const p = lastP;
+  if (!p) return;
   drawChart($('mainChart'), p, 'L-D curve', 0, null, 0, null);
   const z = p.zoom;
   drawChart($('zoomChart'), p, 'L-D curve (zoom)', z.x_min, z.x_max, z.y_min, z.y_max);
 
-  // 刚度预览（勾选了刚度才有）
   const hasStiff = !!(p.stiffness && p.stiffness.curves && Object.keys(p.stiffness.curves).length);
   $('stiffBox').hidden = !hasStiff;
   $('stiffZoomBox').hidden = !hasStiff;
@@ -632,6 +682,9 @@ function renderResult(out){
               sz[0], sz[1], sz[2], sz[3], 'stiff');
   }
 }
+
+$('seriesAll').addEventListener('click', () => setAllSeries(true));
+$('seriesNone').addEventListener('click', () => setAllSeries(false));
 
 const fmt = v => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v*100)/100);
 
@@ -652,10 +705,19 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const clipId = 'plotclip' + (++clipSeq);
   let body = '';
 
-  const series = p.groups.map(g => ({
-    legend: g.legend,
-    points: isStiff ? ((p.stiffness && p.stiffness.curves[g.name]) || []) : g.curve
-  }));
+  const series = p.groups
+    .map((g, i) => ({ g, i }))
+    .filter(({ g }) => visibleSeries.has(g.name))
+    .map(({ g, i }) => ({
+      legend: g.legend,
+      color: SPEC_COLORS[i % SPEC_COLORS.length],
+      points: isStiff ? ((p.stiffness && p.stiffness.curves[g.name]) || []) : g.curve
+    }));
+  if (!series.length){
+    svg.innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>` +
+      `<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="13" fill="#98a2b3">未选择曲线</text>`;
+    return;
+  }
   const xs = series.flatMap(s=>s.points.map(pt=>pt[0]));
   const ys = series.flatMap(s=>s.points.map(pt=>pt[1]));
   if (!xs.length){ svg.innerHTML = ''; return; }
@@ -701,7 +763,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
 
   // curves, clipped to the plot frame
   series.forEach((ser,i)=>{
-    const color = SPEC_COLORS[i % SPEC_COLORS.length];
+    const color = ser.color;
     const d = ser.points.map(([h,f]) => `${X(h).toFixed(1)},${Y(f).toFixed(1)}`).join(' ');
     body += `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2"
            vector-effect="non-scaling-stroke"/>`;
@@ -715,7 +777,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   // legend inside the plot, upper right
   let ly = m.t + 14;
   series.forEach((ser,i)=>{
-    const color = SPEC_COLORS[i % SPEC_COLORS.length];
+    const color = ser.color;
     s += `<line x1="${m.l+iw-190}" y1="${ly}" x2="${m.l+iw-166}" y2="${ly}" stroke="${color}" stroke-width="2"/>`;
     s += `<text x="${m.l+iw-160}" y="${ly+4}" font-size="11" fill="#344054">${ser.legend}</text>`;
     ly += 18;

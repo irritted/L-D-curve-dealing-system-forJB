@@ -26,7 +26,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 NUMFMT = "0.00"
-COLORS = ("1F4E79", "C00000", "2E7D32", "7030A0")
+COLORS = ("1F4E79", "C00000", "2E7D32", "7030A0", "B26A00", "0F766E", "BE185D", "4B5563")
 PLOT_LAYOUT = dict(layoutTarget="inner", xMode="edge", yMode="edge",
                    x=0.0854395833333333, y=0.0762611111111111,
                    w=0.8727487268518519, h=0.8340474358974359)
