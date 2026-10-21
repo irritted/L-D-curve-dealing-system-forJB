@@ -26,7 +26,20 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 NUMFMT = "0.00"
-COLORS = ("1F4E79", "C00000", "2E7D32", "7030A0", "B26A00", "0F766E", "BE185D", "4B5563")
+COLORS = ("1F4E79", "C00000", "2E7D32", "7030A0", "B26A00",
+          "0F766E", "BE185D", "4B5563", "1D4ED8", "D97706",
+          "65A30D", "7E22CE", "0E7490", "9F1239", "57534E")
+X_MARGIN = 5.0          # 总览图横轴右侧至少留 5 mm，避免 Spec 点贴边
+
+
+def nice_upper(value, margin=1.05):
+    """Round a positive value up to 2 significant digits (with a little slack)."""
+    if not value or value <= 0:
+        return None
+    value *= margin
+    exp = math.floor(math.log10(value))
+    step = 10 ** max(0, exp - 1)
+    return math.ceil(value / step) * step
 PLOT_LAYOUT = dict(layoutTarget="inner", xMode="edge", yMode="edge",
                    x=0.0854395833333333, y=0.0762611111111111,
                    w=0.8727487268518519, h=0.8340474358974359)
@@ -660,17 +673,23 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     chart_row0 = 2 + 2 * len(spec)
     col0 = start_col - 1
 
-    # 总览图横轴：数据起点那一端固定在数据端点，另一端交给 Excel 自动
-    # （剩余高度模式的起点在右端=自由高度，位移模式在左端=0）
-    data_x = []
+    # 总览图坐标范围（页面与 Excel 用同一套）：
+    # X 从 0 起，右端 = max(数据右端, Spec 上下限) + 5 mm，保证 Spec 点不被切掉；
+    # Y 从 0 起，顶端 = max(数据, Spec 力值) 再向上取整留余量。
+    data_x, data_y = [], []
     for g in groups:
-        pts = curve_points(ws, g, g["first_row"], x_key)
-        if pts:
-            data_x.append(pts[0][0])
-            data_x.append(pts[-1][0])
-    main_xmax = math.ceil(max(data_x)) if data_x else None
+        for x, y in curve_points(ws, g, g["first_row"], x_key):
+            data_x.append(x)
+            data_y.append(y)
+    spec_x = [h for (_no, h, _f) in limits]
+    spec_y = [f for (_no, _h, f) in limits]
 
-    main_bounds = ((None, main_xmax, None), (0, None, None))
+    x_right = max(data_x + spec_x) if (data_x or spec_x) else None
+    y_top = max(data_y + spec_y) if (data_y or spec_y) else None
+    main_xmax = math.ceil(x_right + X_MARGIN) if x_right is not None else None
+    main_ymax = nice_upper(y_top) if y_top else None
+
+    main_bounds = ((0, main_xmax, None), (0, main_ymax, None))
     if axis == "remaining":
         zoom_bounds = ((zoom["x_min"], zoom["x_max"], zoom.get("x_major")),
                        (zoom["y_min"], zoom["y_max"], zoom.get("y_major")))
@@ -696,6 +715,7 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                                ext=XDRPositiveSize2D(cx=8640000, cy=3420000)))
 
     stiff_info = None
+    stiff_payload = None
     if stiffness:
         z = stiffness_zoom(curves, h0, axis=axis)
         if z is None:
@@ -706,8 +726,13 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                 z = (0.0, math.ceil(max(lo, 1.0)), 0.0, 300.0)
         x_min, x_max, y_min, y_max = z
         base = chart_row0 + 27 + 21
+        k_all = [k for c in curves for _x, k in c if k is not None]
+        stiff_bounds = ((0, main_xmax, None),
+                        (0, nice_upper(max(k_all)) if k_all else None, None))
+        stiff_payload = [stiff_bounds[0][0], stiff_bounds[0][1],
+                         stiff_bounds[1][0], stiff_bounds[1][1]]
         ws.add_chart(make_chart("Stiffness curve", groups, ws, stats,
-                                main_bounds, PLOT_LAYOUT,
+                                stiff_bounds, PLOT_LAYOUT,
                                 y_title="Stiffness (N/mm)", y_col="stiff",
                                 x_key=x_key, x_label=x_label),
                      OneCellAnchor(_from=AnchorMarker(col=col0, row=base),
@@ -754,7 +779,10 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     # payload for the UI
     payload = dict(groups=[], spec=spec, results={}, zoom=zoom_out,
                    h0=h0, limits=limits, problems=problems, sheet=sheet_name,
-                   stiffness=stiff_info, axis=axis, x_label=x_label)
+                   stiffness=stiff_info, axis=axis, x_label=x_label,
+                   bounds={"main": [0, main_xmax, 0, main_ymax],
+                           "stiff": stiff_payload,
+                           "margin_x": X_MARGIN})
     for g in groups:
         pts = curve_points(ws, g, g["first_row"], x_key)
         step = max(1, len(pts) // 500)

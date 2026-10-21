@@ -255,8 +255,9 @@
 </div>
 
 <script>
-const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0',
-                     '#B26A00','#0F766E','#BE185D','#4B5563'];
+const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0','#B26A00',
+                     '#0F766E','#BE185D','#4B5563','#1D4ED8','#D97706',
+                     '#65A30D','#7E22CE','#0E7490','#9F1239','#57534E'];
 let pickedFile = null, lastPayload = null, clipSeq = 0;
 let lastP = null, visibleSeries = new Set();
 
@@ -710,7 +711,14 @@ function renderResult(out){
       // 只有该方向有公差时才显示"实测值"，否则没有判断依据，显示破折号
       let fCell = '<span class="muted">—</span>';
       if (r.f_at !== null && r.f_at !== undefined){
-        fCell = fmt(r.f_at) + ' N';
+        // 力值也按公差上色：带内绿、带外红（和位移判断列一致）
+        let cls = '';
+        if (sp.f_tol > 0){
+          cls = Math.abs(r.f_at - sp.f) <= sp.f_tol + 1e-9 ? 'pass' : 'fail';
+        } else if (!sp.h_tol){
+          cls = Math.abs(r.f_at - sp.f) < 1e-9 ? 'pass' : 'fail';
+        }
+        fCell = `<span class="${cls}">${fmt(r.f_at)} N</span>`;
       } else if (sp.f_tol > 0){
         fCell = '<span class="fail">未到该高度</span>';
       }
@@ -841,7 +849,9 @@ function setAllSeries(on){
 function redrawCharts(){
   const p = lastP;
   if (!p) return;
-  drawChart($('mainChart'), p, 'L-D curve', null, null, 0, null);
+  const mb = (p.bounds && p.bounds.main && p.bounds.main.length === 4)
+    ? p.bounds.main : [0, null, 0, null];
+  drawChart($('mainChart'), p, 'L-D curve', mb[0], mb[1], mb[2], mb[3]);
   const lz = zoomWindows.ld || {x0: p.zoom.x_min, x1: p.zoom.x_max,
                                 y0: p.zoom.y_min, y1: p.zoom.y_max};
   drawChart($('zoomChart'), p, 'L-D curve (zoom)', lz.x0, lz.x1, lz.y0, lz.y1);
@@ -852,7 +862,10 @@ function redrawCharts(){
   $('stiffZoomCtl').hidden = !hasStiff;
   if (hasStiff){
     const label = p.stiffness.method === 'tangent' ? '切线刚度' : '割线刚度';
-    drawChart($('stiffChart'), p, `Stiffness curve（${label}）`, null, null, 0, null, 'stiff');
+    const sb = (p.bounds && p.bounds.stiff && p.bounds.stiff.length === 4)
+      ? p.bounds.stiff : [0, null, 0, null];
+    drawChart($('stiffChart'), p, `Stiffness curve（${label}）`,
+              sb[0], sb[1], sb[2], sb[3], 'stiff');
     const sz = zoomWindows.stiff || {x0: p.stiffness.zoom[0], x1: p.stiffness.zoom[1],
                                      y0: p.stiffness.zoom[2], y1: p.stiffness.zoom[3]};
     drawChart($('stiffZoomChart'), p, `Stiffness curve (zoom)（${label}）`,
