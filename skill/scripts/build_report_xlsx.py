@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -74,12 +75,41 @@ def main():
     ap.add_argument("--zoom", help='zoom window JSON, e.g. {"x_min":40,"x_max":80,'
                                    '"y_min":0,"y_max":1600}')
     ap.add_argument("--title", default="L-D curve")
+    ap.add_argument("--sample", help="simulation input: sample name (e.g. KZ26082-04#)")
     ap.add_argument("--json", action="store_true", help="print a JSON verdict summary")
     args = ap.parse_args()
 
     if not os.path.isfile(args.src):
         sys.exit(f"error: source file not found: {args.src}")
-    dst = args.dst or os.path.splitext(args.src)[0] + "-剩余高度.xlsx"
+
+    is_sim = args.src.lower().endswith((".zip", ".txt"))
+    workdir = None
+    if is_sim:
+        if not args.sample:
+            sys.exit("error: simulation input needs --sample (样件名，例如 KZ26082-04#)")
+        if args.src.lower().endswith(".zip"):
+            text = rc.read_disp_force_member(args.src)
+        else:
+            raw = open(args.src, "rb").read()
+            text = None
+            for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if text is None:
+                sys.exit("error: cannot decode disp_force.txt")
+        points = rc.parse_disp_force(text)
+        workdir = tempfile.mkdtemp(prefix="sim-")
+        src = os.path.join(workdir, "input.xlsx")
+        rc.write_disp_force_workbook(src, points, args.sample)
+        dst = args.dst or (args.sample + "-剩余高度.xlsx")
+        print(f"simulation: {len(points)} points -> sample {args.sample}")
+    else:
+        src = args.src
+        dst = args.dst or os.path.splitext(args.src)[0] + "-剩余高度.xlsx"
+
     if os.path.abspath(dst) == os.path.abspath(args.src):
         sys.exit("error: refusing to overwrite the original record")
 
@@ -87,7 +117,7 @@ def main():
     stiffness = {"method": args.stiffness} if args.stiffness else None
 
     try:
-        payload = rc.build_report(args.src, dst, args.h0, parse_spec(args.spec),
+        payload = rc.build_report(src, dst, args.h0, parse_spec(args.spec),
                                   sheet=args.sheet, title=args.title, zoom=zoom,
                                   stiffness=stiffness, axis=args.axis)
     except rc.ReportError as exc:

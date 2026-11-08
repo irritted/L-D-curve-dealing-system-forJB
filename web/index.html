@@ -99,8 +99,8 @@
              stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
         </svg>
-        <strong>点击选择</strong> 或把 Excel 拖到这里<br>
-        <span class="muted">仪器导出的 .xlsx（含 PositionValue / LoadValue 表头）</span>
+        <strong>点击选择</strong> 或把文件拖到这里<br>
+        <span class="muted">仪器导出的 .xlsx，或模拟结果的 .zip / disp_force.txt</span>
       </div>
       <div id="dropFile" hidden>
         <svg viewBox="0 0 48 48">
@@ -116,7 +116,18 @@
         <button class="btn" type="button" id="changeFile">重新选择</button>
       </div>
     </div>
-    <input id="file" type="file" accept=".xlsx" hidden>
+    <input id="file" type="file" accept=".xlsx,.zip,.txt" hidden>
+
+    <div id="simBox" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px" hidden>
+      <div class="field">
+        <label>样件后缀（模拟结果里没有样件名，样件名 = 项目名-后缀）</label>
+        <input id="simSuffix" placeholder="例如 1# 或 04#-57">
+      </div>
+      <div class="muted" style="margin-top:6px" id="simPreview">样件名：请先选择项目</div>
+      <div class="muted" style="margin-top:4px">
+        从压缩包的 <code>Pics/disp_force.txt</code>（两列：位移、力值）读取；也可以直接上传这个 txt。
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -513,7 +524,8 @@ document.addEventListener('keydown', e => {
   }
 });
 
-$('projectSelect').addEventListener('change', e => applyProject(e.target.value));
+$('projectSelect').addEventListener('change', e => { applyProject(e.target.value); updateSimPreview(); });
+$('simSuffix').addEventListener('input', updateSimPreview);
 
 $('saveProjectBtn').addEventListener('click', async () => {
   try { paramsNow(); } catch(e){ return showError(e.message); }
@@ -587,12 +599,32 @@ fileInput.addEventListener('change', ()=> takeFile(fileInput.files[0]));
 }));
 drop.addEventListener('drop', e=> takeFile(e.dataTransfer.files[0]));
 
+let pickedKind = 'xlsx';
+
+function simName(){
+  const suffix = ($('simSuffix')?.value || '').trim();
+  return currentProject ? (suffix ? `${currentProject}-${suffix}` : currentProject) : '';
+}
+
+function updateSimPreview(){
+  const box = $('simBox');
+  if (!box) return;
+  box.hidden = pickedKind === 'xlsx';
+  const name = simName();
+  $('simPreview').innerHTML = currentProject
+    ? `样件名：<b>${escapeHtml(name)}</b>`
+    : '样件名：<b style="color:#b42318">请先选择或新建项目</b>（模拟结果没有名字，需要用项目名当前缀）';
+}
+
 function takeFile(file){
   if (!file) return;
-  if (!file.name.toLowerCase().endsWith('.xlsx')){
-    return showError('只支持 .xlsx 文件');
+  const ext = file.name.toLowerCase().split('.').pop();
+  if (!['xlsx', 'zip', 'txt'].includes(ext)){
+    return showError('支持 .xlsx 原始记录，或 .zip / .txt 模拟结果');
   }
+  pickedKind = ext === 'xlsx' ? 'xlsx' : 'sim';
   pickedFile = file;
+  updateSimPreview();
   $('fileName').textContent = file.name;
   $('fileMeta').textContent = `${(file.size/1024).toFixed(0)} KB · 已就绪，可点击重新选择`;
   $('dropEmpty').hidden = true;
@@ -607,9 +639,16 @@ $('generate').addEventListener('click', async ()=>{
   let h0, spec;
   try { const p = paramsNow(); h0 = p.h0; spec = p.spec; }
   catch(e){ return showError(e.message); }
-  if (!pickedFile) return showError('请先选择原始 Excel');
+  if (!pickedFile) return showError('请先选择原始 Excel，或模拟结果 .zip / .txt');
   const stiffness = readStiffness();
   const axis = axisMode();
+  let sample = '';
+  if (pickedKind === 'sim'){
+    if (!currentProject){
+      return showError('模拟结果没有样件名：请先在「项目」里选择或新建一个项目，样件名会用「项目名-后缀」');
+    }
+    sample = simName();
+  }
 
   // 参数与已存项目不一致（或还没存过）时，先问要不要存成项目
   if (isDirty()){
@@ -652,7 +691,8 @@ $('generate').addEventListener('click', async ()=>{
     const res = await fetch('/api/generate', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({filename:pickedFile.name, data:b64, h0:Number(h0),
-                            spec, stiffness, axis})
+                            spec, stiffness, axis,
+                            kind: pickedKind, sample})
     });
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || '生成失败');

@@ -13,7 +13,7 @@ import math
 import os
 from copy import copy
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.chart import Reference, ScatterChart, Series
 from openpyxl.chart.layout import Layout, ManualLayout
 from openpyxl.chart.marker import Marker
@@ -799,3 +799,67 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         ))
         payload["results"][g["title"]] = evaluate(pts, spec)
     return payload
+
+
+# ------------------------------------------------------------ simulation --
+DISP_FORCE_MEMBER = "Pics/disp_force.txt"
+
+
+def read_disp_force_member(zip_path, member=DISP_FORCE_MEMBER):
+    """Return the text of Pics/disp_force.txt stored inside a simulation zip."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            names = {n.lower(): n for n in zf.namelist()}
+            key = member.lower()
+            if key not in names:
+                raise ReportError(
+                    f"压缩包里没有 {member}；请上传模拟软件导出的结果压缩包")
+            raw = zf.read(names[key])
+    except zipfile.BadZipFile:
+        raise ReportError("不是有效的 zip 文件")
+    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise ReportError("无法解码 disp_force.txt（未知编码）")
+
+
+def parse_disp_force(text):
+    """Parse 'XYDATA / two numeric columns / ENDATA' into [(disp, load)]."""
+    points = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        upper = line.upper()
+        if upper.startswith("XYDATA") or upper.startswith("ENDATA"):
+            continue
+        parts = line.replace(",", " ").replace("\t", " ").split()
+        if len(parts) < 2:
+            continue
+        try:
+            x, y = float(parts[0]), float(parts[1])
+        except ValueError:
+            continue
+        if math.isfinite(x) and math.isfinite(y):
+            points.append((x, y))
+    if len(points) < 3:
+        raise ReportError("disp_force.txt 里没有解析到有效数据（需要两列：位移、力值）")
+    return points
+
+
+def write_disp_force_workbook(path, points, sample_name):
+    """Lay simulation data out the way build_report() expects an export."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "原始数据"
+    ws.cell(row=1, column=1, value=sample_name)
+    ws.cell(row=2, column=1, value="mm")
+    ws.cell(row=2, column=2, value="N")
+    for i, (x, y) in enumerate(points):
+        ws.cell(row=3 + i, column=1, value=x)
+        ws.cell(row=3 + i, column=2, value=y)
+    wb.save(path)
+    return path

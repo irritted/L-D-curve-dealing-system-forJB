@@ -288,23 +288,55 @@ class Handler(BaseHTTPRequestHandler):
             spec = req.get("spec") or []
             stiffness = req.get("stiffness") or None
             axis = req.get("axis") or "remaining"
+            kind = str(req.get("kind") or "").lower()
+            sample = str(req.get("sample") or "").strip()
         except Exception as exc:  # noqa: BLE001
             return self._json(400, {"ok": False, "error": f"请求格式不对：{exc}"})
 
-        if not name.lower().endswith(".xlsx"):
-            return self._json(400, {"ok": False, "error": "只支持 .xlsx 文件"})
+        ext = os.path.splitext(name)[1].lower()
+        is_sim = kind == "sim" or ext in (".zip", ".txt")
+        if not is_sim and ext != ".xlsx":
+            return self._json(400, {"ok": False,
+                                    "error": "只支持 .xlsx / .zip / .txt 文件"})
         if len(data) > MAX_UPLOAD:
             return self._json(400, {"ok": False, "error": "文件超过 40 MB"})
+        if is_sim and not sample:
+            return self._json(400, {"ok": False,
+                                    "error": "模拟结果缺少样件名：请先选择或新建项目，"
+                                             "样件名 = 项目名-后缀"})
 
         os.makedirs(TMP, exist_ok=True)
         workdir = tempfile.mkdtemp(prefix="job-", dir=TMP)
         try:
-            src = os.path.join(workdir, "input.xlsx")
-            with open(src, "wb") as fh:
-                fh.write(data)
-            out_name = os.path.splitext(os.path.basename(name))[0] + "-剩余高度.xlsx"
-            dst = os.path.join(workdir, out_name)
             rc = get_core()          # imported lazily so the page opens instantly
+            if is_sim:
+                raw_path = os.path.join(workdir, "input" + (ext or ".zip"))
+                with open(raw_path, "wb") as fh:
+                    fh.write(data)
+                if ext == ".txt":
+                    text = None
+                    for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
+                        try:
+                            text = data.decode(enc)
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if text is None:
+                        return self._json(400, {"ok": False,
+                                                "error": "无法解码 disp_force.txt"})
+                else:
+                    text = rc.read_disp_force_member(raw_path)
+                points = rc.parse_disp_force(text)
+                src = os.path.join(workdir, "input.xlsx")
+                rc.write_disp_force_workbook(src, points, sample)
+                out_name = sample + "-剩余高度.xlsx"
+                logging.info("simulation import: %s (%d points)", sample, len(points))
+            else:
+                src = os.path.join(workdir, "input.xlsx")
+                with open(src, "wb") as fh:
+                    fh.write(data)
+                out_name = os.path.splitext(os.path.basename(name))[0] + "-剩余高度.xlsx"
+            dst = os.path.join(workdir, out_name)
             payload = rc.build_report(src, dst, h0, spec, stiffness=stiffness, axis=axis)
             token = uuid.uuid4().hex
             with open(dst, "rb") as fh:
