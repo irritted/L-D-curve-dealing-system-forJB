@@ -107,7 +107,7 @@
           <path d="M12 4h16l8 8v32H12z" fill="#e7f6ee" stroke="#1f7a4d" stroke-width="1.6"/>
           <path d="M28 4v8h8" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
           <text x="24" y="34" font-size="11" font-weight="700" text-anchor="middle"
-                fill="#1f7a4d" font-family="Arial">XLSX</text>
+                fill="#1f7a4d" font-family="Arial" id="fileBadge">XLSX</text>
         </svg>
         <div class="finfo">
           <div class="fname" id="fileName"></div>
@@ -624,6 +624,7 @@ function takeFile(file){
   }
   pickedKind = ext === 'xlsx' ? 'xlsx' : 'sim';
   pickedFile = file;
+  $('fileBadge').textContent = ext.toUpperCase();
   updateSimPreview();
   $('fileName').textContent = file.name;
   $('fileMeta').textContent = `${(file.size/1024).toFixed(0)} KB · 已就绪，可点击重新选择`;
