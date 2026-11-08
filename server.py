@@ -329,13 +329,14 @@ class Handler(BaseHTTPRequestHandler):
                 points = rc.parse_disp_force(text)
                 src = os.path.join(workdir, "input.xlsx")
                 rc.write_disp_force_workbook(src, points, sample)
-                out_name = sample + "-剩余高度.xlsx"
+                out_name = rc.safe_filename(sample) + "-剩余高度.xlsx"
                 logging.info("simulation import: %s (%d points)", sample, len(points))
             else:
                 src = os.path.join(workdir, "input.xlsx")
                 with open(src, "wb") as fh:
                     fh.write(data)
-                out_name = os.path.splitext(os.path.basename(name))[0] + "-剩余高度.xlsx"
+                out_name = rc.safe_filename(
+                    os.path.splitext(os.path.basename(name))[0]) + "-剩余高度.xlsx"
             dst = os.path.join(workdir, out_name)
             payload = rc.build_report(src, dst, h0, spec, stiffness=stiffness, axis=axis)
             token = uuid.uuid4().hex

@@ -11,6 +11,7 @@ The workbook never carries Pass/Fail: the verdict is returned to the caller.
 """
 import math
 import os
+import re
 from copy import copy
 
 from openpyxl import Workbook, load_workbook
@@ -799,6 +800,17 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         ))
         payload["results"][g["title"]] = evaluate(pts, spec)
     return payload
+
+
+# ------------------------------------------------------------ file names --
+_BAD_FILENAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_filename(name, fallback="sample", limit=120):
+    """Make a display name usable as a Windows file name (keeps the original for cells)."""
+    cleaned = _BAD_FILENAME.sub("-", str(name or "")).strip()
+    cleaned = cleaned[:limit].rstrip(" .")
+    return cleaned or fallback
 
 
 # ------------------------------------------------------------ simulation --

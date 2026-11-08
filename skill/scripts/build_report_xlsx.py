@@ -104,7 +104,7 @@ def main():
         workdir = tempfile.mkdtemp(prefix="sim-")
         src = os.path.join(workdir, "input.xlsx")
         rc.write_disp_force_workbook(src, points, args.sample)
-        dst = args.dst or (args.sample + "-剩余高度.xlsx")
+        dst = args.dst or (rc.safe_filename(args.sample) + "-剩余高度.xlsx")
         print(f"simulation: {len(points)} points -> sample {args.sample}")
     else:
         src = args.src
