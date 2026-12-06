@@ -18,6 +18,8 @@ import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from urllib.parse import parse_qs, quote, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
@@ -143,7 +145,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False))
 
     def do_GET(self):
-        path = self.path.split("?")[0]
+        request = urlsplit(self.path)
+        path = request.path
         if path in ("/", "/index.html"):
             return self._serve_file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
         if path.startswith("/web/"):
@@ -159,10 +162,26 @@ class Handler(BaseHTTPRequestHandler):
             item = PENDING.get(path.rsplit("/", 1)[-1])
             if not item:
                 return self._json(404, {"ok": False, "error": "链接已过期，请重新生成"})
-            from urllib.parse import quote
             name = quote(item["name"])
+            data = item["data"]
+            if request.query:
+                rc = get_core()
+                try:
+                    parameters = parse_qs(request.query, max_num_fields=1)
+                    windows = json.loads(parameters["zoom"][0])
+                    permitted = ("ld", "stiff") if item["options"]["stiffness"] else ("ld",)
+                    if not isinstance(windows, dict) or not windows.keys() <= set(permitted):
+                        raise rc.ReportError("放大图参数不正确")
+                    with BytesIO(item["source"]) as source, BytesIO() as output:
+                        rc.build_report(source, output, **item["options"], zoom_windows=windows)
+                        data = output.getvalue()
+                except (rc.ReportError, ValueError, KeyError) as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                except Exception:
+                    logging.exception("download with zoom failed")
+                    return self._json(500, {"ok": False, "error": "无法生成调整后的 Excel"})
             return self._send(
-                200, item["data"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
         if path == "/api/ping":
             return self._json(200, {"ok": True})
@@ -338,10 +357,12 @@ class Handler(BaseHTTPRequestHandler):
                 out_name = rc.safe_filename(
                     os.path.splitext(os.path.basename(name))[0]) + "-剩余高度.xlsx"
             dst = os.path.join(workdir, out_name)
-            payload = rc.build_report(src, dst, h0, spec, stiffness=stiffness, axis=axis)
+            options = dict(h0=h0, spec=spec, stiffness=stiffness, axis=axis)
+            payload = rc.build_report(src, dst, **options)
             token = uuid.uuid4().hex
-            with open(dst, "rb") as fh:
-                PENDING[token] = dict(name=out_name, data=fh.read(), time=time.time())
+            with open(src, "rb") as source, open(dst, "rb") as output:
+                PENDING[token] = dict(name=out_name, data=output.read(), time=time.time(),
+                                      source=source.read() if is_sim else data, options=options)
             cleanup_pending()
             logging.info("built %s (%d bytes) from %s", out_name,
                          len(PENDING[token]["data"]), name)

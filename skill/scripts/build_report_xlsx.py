@@ -136,7 +136,7 @@ def main():
 
     spec = payload["spec"]
     for group in payload["groups"]:
-        print(f"\n{group['name']}  ({group['points']} points)")
+        print(f"\n{group['name']}  ({group['points']} points, absorption work {group['absorption_work']:.2f} J)")
         for row in payload["results"][group["name"]]:
             point = spec[row["no"] - 1]
             verdict = "PASS" if row["ok"] else "FAIL"
@@ -152,6 +152,8 @@ def main():
     if args.json:
         print(json.dumps({"axis": payload["axis"], "sheet": payload["sheet"],
                           "problems": payload["problems"],
+                          "absorption_work_j": {g["name"]: g["absorption_work"]
+                                                for g in payload["groups"]},
                           "verdicts": {k: [r["ok"] for r in v]
                                        for k, v in payload["results"].items()}},
                          ensure_ascii=False))

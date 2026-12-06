@@ -61,11 +61,26 @@
   .schip:hover{background:#f2f4f7}
   .schip.off{opacity:.45;background:#f2f4f7;text-decoration:line-through}
   .schip .dot{width:12px;height:3px;border-radius:2px;display:inline-block}
-  .axisctl{display:flex;gap:6px;align-items:center;justify-content:center;
-           margin-top:6px;font-size:12px;color:#475467;flex-wrap:wrap}
-  .axisctl input{width:76px;padding:3px 7px;font-size:12px;border:1px solid var(--line);
-                 border-radius:6px;color:#1f2328}
-  .axisctl .cap{font-weight:600;color:#344054}
+  .zoom-panel{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-top:8px}
+  .zoom-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .zoom-controls{display:grid;grid-template-columns:1fr 1fr;gap:12px 20px}
+  .zoom-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .zoom-fields label{display:grid;gap:3px;color:var(--muted)}
+  .zoom-fields input[type=number]{width:100%;min-height:44px}
+  .zoom-range{position:relative;height:44px}
+  .zoom-rail{position:absolute;top:20px;left:10px;right:10px;height:4px;border-radius:4px;
+    background:linear-gradient(to right,var(--line) var(--start),var(--brand) var(--start) var(--end),var(--line) var(--end))}
+  .zoom-range input[type=range]{position:absolute;inset:0;width:100%;height:44px;
+    margin:0;appearance:none;background:transparent;pointer-events:none}
+  .zoom-range input::-webkit-slider-thumb{appearance:none;width:22px;height:22px;border:2px solid var(--brand);
+    border-radius:50%;background:#fff;pointer-events:auto;cursor:ew-resize}
+  .zoom-range input::-moz-range-thumb{width:18px;height:18px;border:2px solid var(--brand);
+    border-radius:50%;background:#fff;pointer-events:auto;cursor:ew-resize}
+  .zoom-steps{color:var(--muted);font-size:12px}
+  #energy{margin-top:16px}
+  #energy td:first-child,#energy th:first-child{text-align:left}
+  #energy td:last-child,#energy th:last-child{text-align:right}
+  @media(max-width:600px){.zoom-controls{grid-template-columns:1fr}}
   .chartbox{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px}
   svg{width:100%;height:auto;display:block}
   .muted{color:var(--muted);font-size:12px}
@@ -204,6 +219,7 @@
     <h2>3. 结果</h2>
     <div id="chips" class="chips"></div>
     <div id="verdicts"></div>
+    <div id="energy"></div>
     <div id="seriesBar" class="seriesbar" hidden>
       <span class="muted">显示曲线：</span>
       <span id="seriesChips" style="display:contents"></span>
@@ -214,34 +230,14 @@
       <div class="chartbox"><svg id="mainChart" viewBox="0 0 900 420" role="img"></svg></div>
       <div class="chartbox">
         <svg id="zoomChart" viewBox="0 0 900 360" role="img"></svg>
-        <div class="axisctl" id="ldZoomCtl">
-          <span class="cap">X</span>
-          <input id="ldz-x0" type="number" step="1" title="横坐标最小值">
-          <span>~</span>
-          <input id="ldz-x1" type="number" step="1" title="横坐标最大值">
-          <span class="cap">Y</span>
-          <input id="ldz-y0" type="number" step="1" title="纵坐标最小值">
-          <span>~</span>
-          <input id="ldz-y1" type="number" step="1" title="纵坐标最大值">
-          <button class="btn" type="button" id="ldzReset" style="padding:3px 10px;font-size:12px">重置</button>
-        </div>
+        <div class="zoom-panel" id="ldZoomCtl"></div>
       </div>
       <div class="chartbox" id="stiffBox" hidden>
         <svg id="stiffChart" viewBox="0 0 900 420" role="img"></svg>
       </div>
       <div class="chartbox" id="stiffZoomBox" hidden>
         <svg id="stiffZoomChart" viewBox="0 0 900 360" role="img"></svg>
-        <div class="axisctl" id="stiffZoomCtl">
-          <span class="cap">X</span>
-          <input id="stz-x0" type="number" step="1" title="横坐标最小值">
-          <span>~</span>
-          <input id="stz-x1" type="number" step="1" title="横坐标最大值">
-          <span class="cap">Y</span>
-          <input id="stz-y0" type="number" step="1" title="纵坐标最小值">
-          <span>~</span>
-          <input id="stz-y1" type="number" step="1" title="纵坐标最大值">
-          <button class="btn" type="button" id="stzReset" style="padding:3px 10px;font-size:12px">重置</button>
-        </div>
+        <div class="zoom-panel" id="stiffZoomCtl"></div>
       </div>
     </div>
     <div class="actions">
@@ -725,7 +721,7 @@ function toBase64(buffer){
 function renderResult(out){
   const p = out.payload;
   $('resultCard').hidden = false;
-  $('download').href = out.download;
+  $('download').dataset.base = out.download;
   $('download').setAttribute('download', out.filename);
   $('dlHint').textContent = out.filename;
 
@@ -786,6 +782,10 @@ function renderResult(out){
   }
   html += '<p class="muted">— 表示该控制点在这个方向没有公差，不做判断。</p>';
   $('verdicts').innerHTML = html;
+  $('energy').innerHTML = '<h2>吸收功</h2><table><thead><tr><th scope="col">样件</th>' +
+    '<th scope="col">吸收功 (J)</th></tr></thead><tbody>' +
+    p.groups.map(g => `<tr><td>${escapeHtml(g.name)}</td><td>${g.absorption_work.toFixed(2)}</td></tr>`).join('') +
+    '</tbody></table><p class="hint">按加载段力–位移曲线累计到最大压缩位移。</p>';
 
   lastP = p;
   zoomDefaults.ld = {x0: p.zoom.x_min, x1: p.zoom.x_max,
@@ -812,8 +812,9 @@ function zoomInputs(key){
   };
 }
 
-function syncZoomInputs(){
+function syncZoomInputs(activeKey){
   for (const key of ['ld', 'stiff']){
+    if (activeKey && key !== activeKey) continue;
     const ctl = $(key === 'ld' ? 'ldZoomCtl' : 'stiffZoomCtl');
     const w = zoomWindows[key];
     if (!ctl) continue;
@@ -824,40 +825,106 @@ function syncZoomInputs(){
     inp.x1.value = w.x1;
     inp.y0.value = w.y0;
     inp.y1.value = w.y1;
-    for (const el of [inp.x0, inp.x1, inp.y0, inp.y1]) el.style.borderColor = '';
+    for (const el of Object.values(inp)){
+      el.style.borderColor = '';
+      el.removeAttribute('aria-invalid');
+    }
+    ctl.querySelector('.err').textContent = '';
+    const bounds = lastP.bounds[key === 'ld' ? 'main' : 'stiff'];
+    for (const [index, axis] of ['x', 'y'].entries()){
+      const lower = w[axis+'0'], upper = w[axis+'1'];
+      const min = Math.min(bounds[index*2], lower);
+      const max = Math.max(bounds[index*2+1], upper);
+      const step = niceStep(max-min, 6) / 100;
+      const field = ctl.querySelector('[data-axis="'+axis+'"]');
+      const range = field.querySelector('.zoom-range');
+      const sliders = range.querySelectorAll('input');
+      for (const [index, slider] of sliders.entries()){
+        slider.min = min;
+        slider.max = max;
+        slider.step = step;
+        slider.value = w[axis+index];
+        slider.style.zIndex = index === 0 && upper >= max ? '1' : '';
+      }
+      range.style.setProperty('--start', (lower-min)/(max-min)*100+'%');
+      range.style.setProperty('--end', (upper-min)/(max-min)*100+'%');
+      const major = niceStep(upper-lower, 6);
+      field.querySelector('.zoom-steps').textContent =
+        '主刻度 '+formatTick(major)+' · 次刻度 '+formatTick(major/5)+' '+field.dataset.unit;
+    }
   }
+  const link = $('download');
+  const changed = Object.fromEntries(Object.entries(zoomWindows)
+    .filter(([key, window]) => window && ['x0','x1','y0','y1'].some(bound => window[bound] !== zoomDefaults[key][bound])));
+  link.href = link.dataset.base + (Object.keys(changed).length
+    ? '?zoom='+encodeURIComponent(JSON.stringify(changed)) : '');
 }
 
 function applyZoomInputs(key){
   const inp = zoomInputs(key);
-  const x0 = Number(inp.x0.value), x1 = Number(inp.x1.value);
-  const y0 = Number(inp.y0.value), y1 = Number(inp.y1.value);
-  let bad = false;
-  inp.x1.style.borderColor = ''; inp.y1.style.borderColor = '';
-  if (![x0, x1, y0, y1].every(Number.isFinite)) bad = true;
-  if (x1 <= x0){ inp.x1.style.borderColor = '#b42318'; bad = true; }
-  if (y1 <= y0){ inp.y1.style.borderColor = '#b42318'; bad = true; }
-  if (bad) return false;
+  const {x0,x1,y0,y1} = Object.fromEntries(Object.entries(inp).map(([name,input]) => [name,input.valueAsNumber]));
+  const ctl = $(key === 'ld' ? 'ldZoomCtl' : 'stiffZoomCtl');
+  const invalid = [[inp.x1,x1-x0],[inp.y1,y1-y0]].filter(([,span]) => !Number.isFinite(span) || span < 0.001);
+  if (invalid.length){
+    ctl.querySelector('.err').textContent = '请输入有效边界，每个轴的范围至少为 0.001。';
+    for (const [input] of invalid){
+      input.style.borderColor = '#b42318';
+      input.setAttribute('aria-invalid','true');
+    }
+    return false;
+  }
   zoomWindows[key] = {x0, x1, y0, y1};
+  syncZoomInputs(key);
   redrawCharts();
   return true;
 }
 
 function resetZoom(key){
   zoomWindows[key] = zoomDefaults[key] ? {...zoomDefaults[key]} : null;
-  syncZoomInputs();
+  syncZoomInputs(key);
   redrawCharts();
 }
 
 for (const key of ['ld', 'stiff']){
+  const id = key === 'ld' ? 'ldz' : 'stz';
+  const ctl = $(key === 'ld' ? 'ldZoomCtl' : 'stiffZoomCtl');
+  ctl.innerHTML = '<div class="zoom-head"><strong>放大范围</strong><button class="btn" type="button">重置</button></div>' +
+    '<div class="zoom-controls">'+['x','y'].map(axis => {
+      const unit = axis === 'x' ? 'mm' : key === 'ld' ? 'N' : 'N/mm';
+      const label = axis.toUpperCase()+' 轴';
+      return `<div data-axis="${axis}" data-unit="${unit}"><strong>${label} (${unit})</strong>
+        <div class="zoom-fields">
+          <label>最小值<input id="${id}-${axis}0" type="number" step="any" aria-label="${label}最小值"></label>
+          <label>最大值<input id="${id}-${axis}1" type="number" step="any" aria-label="${label}最大值"></label>
+        </div><div class="zoom-range"><div class="zoom-rail"></div>
+          <input type="range" data-bound="${axis}0" aria-label="${label}最小值滑块">
+          <input type="range" data-bound="${axis}1" aria-label="${label}最大值滑块">
+        </div><div class="zoom-steps"></div></div>`;
+    }).join('')+'</div><div class="err" role="status"></div>';
   const inp = zoomInputs(key);
-  for (const el of [inp.x0, inp.x1, inp.y0, inp.y1]){
+  for (const el of Object.values(inp)){
     el.addEventListener('change', () => applyZoomInputs(key));
-    el.addEventListener('keydown', e => { if (e.key === 'Enter') applyZoomInputs(key); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); applyZoomInputs(key); } });
   }
+  for (const slider of ctl.querySelectorAll('input[type=range]')){
+    slider.addEventListener('input', () => {
+      const bound = slider.dataset.bound;
+      const [axis, edge] = bound;
+      const other = zoomWindows[key][axis+(edge === '0' ? '1' : '0')];
+      const value = slider.valueAsNumber;
+      if ((edge === '0' ? other-value : value-other) < 0.001){
+        slider.value = zoomWindows[key][bound];
+        return;
+      }
+      inp[bound].value = value;
+      applyZoomInputs(key);
+    });
+  }
+  ctl.querySelector('button').addEventListener('click', () => resetZoom(key));
 }
-$('ldzReset').addEventListener('click', () => resetZoom('ld'));
-$('stzReset').addEventListener('click', () => resetZoom('stiff'));
+$('download').addEventListener('click', event => {
+  if (['ld','stiff'].some(key => zoomWindows[key] && !applyZoomInputs(key))) event.preventDefault();
+});
 
 function renderSeriesBar(){
   const box = $('seriesChips');
@@ -924,9 +991,10 @@ function niceStep(range, target){
   const raw = range / target;
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const norm = raw / mag;
-  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
   return step * mag;
 }
+const formatTick = value => Number(value.toPrecision(12)).toString();
 
 function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const isStiff = kind === 'stiff';
@@ -969,13 +1037,22 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>`;
   s += `<text x="${W/2}" y="24" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">${title}</text>`;
 
-  for (let v = Math.ceil(x0/xStep)*xStep; v <= x1 + 1e-9; v += xStep){
+  const ticks = (low, high, step) => {
+    const first = Math.ceil(low/step - 1e-9);
+    const count = Math.min(40, Math.max(0, Math.floor(high/step + 1e-9)-first+1));
+    return Array.from({length:count}, (_,i) => (first+i)*step);
+  };
+  for (const v of ticks(x0,x1,xStep)){
     s += `<line x1="${X(v)}" y1="${m.t}" x2="${X(v)}" y2="${m.t+ih}" stroke="#e6e9ee"/>`;
-    s += `<text x="${X(v)}" y="${m.t+ih+18}" text-anchor="middle" font-size="11" fill="#667085">${Math.round(v)}</text>`;
+    s += `<text x="${X(v)}" y="${m.t+ih+18}" text-anchor="middle" font-size="11" fill="#667085">${formatTick(v)}</text>`;
   }
-  for (let v = Math.ceil(y0/yStep)*yStep; v <= y1 + 1e-9; v += yStep){
+  for (const v of ticks(y0,y1,yStep)){
     s += `<line x1="${m.l}" y1="${Y(v)}" x2="${m.l+iw}" y2="${Y(v)}" stroke="#e6e9ee"/>`;
-    s += `<text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#667085">${Math.round(v)}</text>`;
+    s += `<text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#667085">${formatTick(v)}</text>`;
+  }
+  if (svg.id === 'zoomChart' || svg.id === 'stiffZoomChart'){
+    for (const v of ticks(x0,x1,xStep/5)) s += `<path d="M ${X(v)} ${m.t+ih} v 4" stroke="#98a2b3"/>`;
+    for (const v of ticks(y0,y1,yStep/5)) s += `<path d="M ${m.l} ${Y(v)} h -4" stroke="#98a2b3"/>`;
   }
   s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="none" stroke="#c3ccd8"/>`;
   s += `<text x="${m.l+iw/2}" y="${H-10}" text-anchor="middle" font-size="12" fill="#344054">${p.x_label || 'Remaining height (mm)'}</text>`;
@@ -1001,17 +1078,17 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   s += `<defs><clipPath id="${clipId}"><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></clipPath></defs>`;
   s += `<g clip-path="url(#${clipId})">${body}</g>`;
 
-  // legend inside the plot, upper right
+  const legendX = isDisp ? m.l+10 : m.l+iw-190;
   let ly = m.t + 14;
   series.forEach((ser,i)=>{
     const color = ser.color;
-    s += `<line x1="${m.l+iw-190}" y1="${ly}" x2="${m.l+iw-166}" y2="${ly}" stroke="${color}" stroke-width="2"/>`;
-    s += `<text x="${m.l+iw-160}" y="${ly+4}" font-size="11" fill="#344054">${ser.legend}</text>`;
+    s += `<line x1="${legendX}" y1="${ly}" x2="${legendX+24}" y2="${ly}" stroke="${color}" stroke-width="2"/>`;
+    s += `<text x="${legendX+30}" y="${ly+4}" font-size="11" fill="#344054">${escapeHtml(ser.legend)}</text>`;
     ly += 18;
   });
   if (!isStiff){
-    s += `<circle cx="${m.l+iw-178}" cy="${ly}" r="4" fill="#000"/>`;
-    s += `<text x="${m.l+iw-160}" y="${ly+4}" font-size="11" fill="#344054">Spec</text>`;
+    s += `<circle cx="${legendX+12}" cy="${ly}" r="4" fill="#000"/>`;
+    s += `<text x="${legendX+30}" y="${ly+4}" font-size="11" fill="#344054">Spec</text>`;
   }
 
   svg.innerHTML = s;
