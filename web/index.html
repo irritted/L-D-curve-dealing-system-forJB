@@ -1095,9 +1095,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
 }
 
 // init
-addSpecRow('68','','470','74');
-addSpecRow('49','','1044','157');
-addSpecRow('24.4','2.5','15880','');
+addSpecRow();
 $('addRow').addEventListener('click', ()=>{ addSpecRow(); updateProjectUI(); });
 $('specTable').addEventListener('input', updateProjectUI);
 $('h0').addEventListener('input', updateProjectUI);
