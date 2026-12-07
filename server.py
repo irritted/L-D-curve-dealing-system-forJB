@@ -7,6 +7,7 @@ the finished .xlsx back as a browser download. Nothing leaves this machine.
 """
 import argparse
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
-HOME_PAGE = "LD处理工具.html"
+INSTANCE_ID = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(ROOT)))).hexdigest()
 TMP = os.path.join(ROOT, "tmp")
 DATA = os.path.join(ROOT, "data")
 PROJECTS_FILE = os.path.join(DATA, "projects.json")
@@ -149,8 +150,8 @@ class Handler(BaseHTTPRequestHandler):
         request = urlsplit(self.path)
         path = request.path
         if unquote(path) in ("/", "/index.html", "/web/index.html",
-                             f"/{HOME_PAGE}", f"/web/{HOME_PAGE}"):
-            return self._serve_file(os.path.join(WEB, HOME_PAGE), "text/html; charset=utf-8")
+                             "/LD处理工具.html", "/web/LD处理工具.html"):
+            return self._serve_file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
         if path.startswith("/web/"):
             name = os.path.basename(path)
             target = os.path.join(WEB, name)
@@ -186,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                 200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 {"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
         if path == "/api/ping":
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True, "instance": INSTANCE_ID})
         if path == "/api/projects":
             items = load_projects()
             items.sort(key=lambda p: p.get("name", ""))
@@ -391,7 +392,8 @@ class Handler(BaseHTTPRequestHandler):
 def free_port(start=8765, tries=30):
     for port in range(start, start + tries):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             try:
                 sock.bind(("127.0.0.1", port))
                 return port
@@ -420,12 +422,13 @@ def find_running(start=8765, tries=30):
 
 
 def _is_ours(port, timeout=0.5):
-    """Make sure the port belongs to this tool and not to some other program."""
+    """Reuse only a server running from this installation directory."""
     import urllib.request
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping",
                                     timeout=timeout) as resp:
-            return resp.status == 200
+            payload = json.loads(resp.read(4096))
+            return isinstance(payload, dict) and payload.get("instance") == INSTANCE_ID
     except Exception:  # noqa: BLE001
         return False
 

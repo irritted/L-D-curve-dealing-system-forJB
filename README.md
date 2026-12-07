@@ -62,7 +62,7 @@ python server.py          # 或双击 dev-run.bat
 ```
 report_core.py     生成逻辑：读原始表、两位小数、剩余高度、Spec 表、两张图、判定
 server.py          本地 HTTP 服务（仅监听 127.0.0.1，可用 --host 0.0.0.0 开局域网）
-web/LD处理工具.html  单页界面（无框架、无外部资源）
+web/index.html     单页界面（无框架、无外部资源）
 启动.vbs           启动器：起服务、读 url.txt、打开浏览器
 skill/             同一套逻辑的 DSH skill（SKILL.md + 命令行脚本）
 使用说明.txt        面向最终用户的操作说明与常见问题
