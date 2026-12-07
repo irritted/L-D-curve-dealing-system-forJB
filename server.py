@@ -19,10 +19,11 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
+HOME_PAGE = "LD处理工具.html"
 TMP = os.path.join(ROOT, "tmp")
 DATA = os.path.join(ROOT, "data")
 PROJECTS_FILE = os.path.join(DATA, "projects.json")
@@ -147,8 +148,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         request = urlsplit(self.path)
         path = request.path
-        if path in ("/", "/index.html"):
-            return self._serve_file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
+        if unquote(path) in ("/", "/index.html", "/web/index.html",
+                             f"/{HOME_PAGE}", f"/web/{HOME_PAGE}"):
+            return self._serve_file(os.path.join(WEB, HOME_PAGE), "text/html; charset=utf-8")
         if path.startswith("/web/"):
             name = os.path.basename(path)
             target = os.path.join(WEB, name)
