@@ -628,6 +628,7 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
 
     stats = {}
     work_by_sample = {}
+    probe_rows = {}
     curves = []
     for g in groups:
         if g["header_row"]:
@@ -673,7 +674,19 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
                            for x, k in zip(xs, ks)])
 
         stats[g["title"]] = (row_vals[0][0], row_vals[-1][0], len(row_vals))
-        work_by_sample[g["title"]] = absorption_work(xs, fs)
+        total = work_by_sample[g["title"]] = absorption_work(xs, fs)
+        # Keep acquisition order for integration, even when the plot sorts by height.
+        peak = xs.index(max(xs))
+        work = 0.0
+        rows = []
+        for i, (d, f) in enumerate(zip(xs, fs)):
+            if 0 < i <= peak and d > xs[i-1]:
+                work += (fs[i-1] + f) * (d - xs[i-1]) / 2000
+            k = ks[i] if stiffness else None
+            rows.append(dict(d=d, h=round(h0-d, 2), f=f,
+                             k=round(k, 2) if k is not None else None,
+                             work=total if i >= peak else round(work, 2)))
+        probe_rows[g["title"]] = rows
 
     start_col = ws.max_column + 1
     ws.merge_cells(start_row=1, start_column=start_col,
@@ -794,11 +807,14 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
         stiff_info = {"method": stiffness["method"],
                       "zoom": [*stiff_zoom_bounds[0][:2], *stiff_zoom_bounds[1][:2]],
                       "curves": {}}
-        for g, data in zip(groups, curves):
-            pts = [(h, k) for h, k in data if k is not None]
-            step = max(1, len(pts) // 500)
-            stiff_info["curves"][g["title"]] = [
-                [round(h, 2), round(k, 2)] for h, k in pts[::step]
+        stiff_info["rows"] = {}
+        for g in groups:
+            name = g["title"]
+            valid = [row for row in probe_rows[name] if row["k"] is not None]
+            sampled = valid[::max(1, len(valid) // 500)]
+            stiff_info["rows"][name] = sampled
+            stiff_info["curves"][name] = [
+                [row["h" if axis == "remaining" else "d"], row["k"]] for row in sampled
             ]
 
     wb.save(dst_path)
@@ -832,13 +848,17 @@ def build_report(src_path, dst_path, h0, spec, sheet=None,
     for g in groups:
         pts = curve_points(ws, g, g["first_row"], x_key)
         step = max(1, len(pts) // 500)
+        coord = "h" if axis == "remaining" else "d"
+        ordered = sorted(probe_rows[g["title"]], key=lambda row: row[coord])
+        sampled = ordered[::step]
+        if sampled[-1] is not ordered[-1]:
+            sampled.append(ordered[-1])
         payload["groups"].append(dict(
             name=g["title"],
             legend=g["legend"],
             points=len(pts),
-            curve=[[round(x, 2), round(f, 2)] for x, f in pts[::step]] +
-                  ([[round(pts[-1][0], 2), round(pts[-1][1], 2)]]
-                   if step > 1 else []),
+            rows=sampled,
+            curve=[[row[coord], row["f"]] for row in sampled],
             max_disp=round(max(p[0] for p in pts), 2),
             min_rem=round(min(p[0] for p in pts), 2),
             peak_load=round(max(p[1] for p in pts), 2),

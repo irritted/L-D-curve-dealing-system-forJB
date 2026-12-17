@@ -54,13 +54,29 @@
   .pass{color:var(--ok);font-weight:700}
   .fail{color:var(--bad);font-weight:700}
   .charts{display:grid;gap:14px}
-  .seriesbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
-  .schip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
-         border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;
-         background:#fff;color:#344054;user-select:none}
-  .schip:hover{background:#f2f4f7}
-  .schip.off{opacity:.45;background:#f2f4f7;text-decoration:line-through}
-  .schip .dot{width:12px;height:3px;border-radius:2px;display:inline-block}
+  [data-series]{cursor:pointer;user-select:none}
+  [data-series]:hover rect{fill:#e8f2ff}
+  [aria-pressed="false"]{opacity:.55;text-decoration:line-through}
+  .pins{max-height:210px;overflow:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pins th{position:sticky;top:0;background:#eef4fa}
+  .pins button{cursor:pointer;border:none;background:transparent;color:#25577d;padding:2px 6px}
+  .pins tr:hover{background:#f0f7ff}
+
+  .chartbox{position:relative;min-width:0}
+  .chartbox svg{cursor:crosshair}
+  .probe{position:absolute;z-index:3;pointer-events:none;background:#fff;
+    border:1px solid #bcc9d7;border-radius:8px;padding:10px 13px;
+    box-shadow:0 4px 14px #10294620;font-size:13px;line-height:1.65;
+    font-variant-numeric:tabular-nums;width:225px;max-width:96%}
+  .probe strong,.probe div{display:flex;justify-content:space-between;gap:10px}
+  .probe strong{padding-bottom:5px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+  .probe span{color:#59697c}
+  .probe b{font-weight:600}
+  .choice{align-items:center;flex-wrap:wrap}
+  .choice label{cursor:pointer;padding:6px}
+  .choice h2{margin:0}
+  .chartbox,.charts,main,.card{min-width:0}
+  .probe-guide{pointer-events:none}
   .zoom-panel{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-top:8px}
   .zoom-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
   .zoom-controls{display:grid;grid-template-columns:1fr 1fr;gap:12px 20px}
@@ -220,12 +236,7 @@
     <div id="chips" class="chips"></div>
     <div id="verdicts"></div>
     <div id="energy"></div>
-    <div id="seriesBar" class="seriesbar" hidden>
-      <span class="muted">显示曲线：</span>
-      <span id="seriesChips" style="display:contents"></span>
-      <button class="btn" type="button" id="seriesAll" style="padding:3px 10px;font-size:12px">全部</button>
-      <button class="btn" type="button" id="seriesNone" style="padding:3px 10px;font-size:12px">清空</button>
-    </div>
+    <p class="hint">悬停查看抽样点，左键逐点锁定。点击图例切换本图曲线，右键点击图内空白处清空所有图的锁定点。</p>
     <div class="charts" style="margin-top:16px">
       <div class="chartbox"><svg id="mainChart" viewBox="0 0 900 420" role="img"></svg></div>
       <div class="chartbox">
@@ -266,7 +277,8 @@ const SPEC_COLORS = ['#1F4E79','#C00000','#2E7D32','#7030A0','#B26A00',
                      '#0F766E','#BE185D','#4B5563','#1D4ED8','#D97706',
                      '#65A30D','#7E22CE','#0E7490','#9F1239','#57534E'];
 let pickedFile = null, lastPayload = null, clipSeq = 0;
-let lastP = null, visibleSeries = new Set();
+let lastP = null;
+const charts = new Map();
 
 const $ = id => document.getElementById(id);
 
@@ -797,7 +809,7 @@ function renderResult(out){
   zoomWindows.ld = {...zoomDefaults.ld};
   zoomWindows.stiff = zoomDefaults.stiff ? {...zoomDefaults.stiff} : null;
   syncZoomInputs();
-  renderSeriesBar();
+  charts.clear();
   redrawCharts();
 }
 
@@ -926,34 +938,6 @@ $('download').addEventListener('click', event => {
   if (['ld','stiff'].some(key => zoomWindows[key] && !applyZoomInputs(key))) event.preventDefault();
 });
 
-function renderSeriesBar(){
-  const box = $('seriesChips');
-  visibleSeries = new Set(lastP.groups.map(g => g.name));
-  box.innerHTML = '';
-  lastP.groups.forEach((g, i) => {
-    const el = document.createElement('span');
-    el.className = 'schip';
-    el.innerHTML = `<span class="dot" style="background:${SPEC_COLORS[i % SPEC_COLORS.length]}"></span>` +
-                   `<span>${escapeHtml(g.legend)}</span>`;
-    el.title = '点击显示 / 隐藏这条曲线';
-    el.onclick = () => {
-      if (visibleSeries.has(g.name)) visibleSeries.delete(g.name);
-      else visibleSeries.add(g.name);
-      el.classList.toggle('off', !visibleSeries.has(g.name));
-      redrawCharts();
-    };
-    box.appendChild(el);
-  });
-  $('seriesBar').hidden = false;
-}
-
-function setAllSeries(on){
-  visibleSeries = new Set(on ? lastP.groups.map(g => g.name) : []);
-  [...document.querySelectorAll('#seriesChips .schip')]
-    .forEach(el => el.classList.toggle('off', !on));
-  redrawCharts();
-}
-
 function redrawCharts(){
   const p = lastP;
   if (!p) return;
@@ -981,12 +965,7 @@ function redrawCharts(){
   }
 }
 
-$('seriesAll').addEventListener('click', () => setAllSeries(true));
-$('seriesNone').addEventListener('click', () => setAllSeries(false));
-
 const fmt = v => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v*100)/100);
-
-// ---- SVG chart ----
 function niceStep(range, target){
   const raw = range / target;
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -997,6 +976,8 @@ function niceStep(range, target){
 const formatTick = value => Number(value.toPrecision(12)).toString();
 
 function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
+  svg.parentElement.querySelector('.probe')?.remove();
+  svg.onpointermove = svg.onpointerleave = svg.onclick = null;
   const isStiff = kind === 'stiff';
   const W = 900, H = +svg.getAttribute('viewBox').split(' ')[3];
   const m = {l:70, r:20, t:40, b:48};
@@ -1004,11 +985,10 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   const clipId = 'plotclip' + (++clipSeq);
   let body = '';
 
-  const series = p.groups
-    .map((g, i) => ({ g, i }))
-    .filter(({ g }) => visibleSeries.has(g.name))
-    .map(({ g, i }) => ({
-      legend: g.legend,
+  if (!charts.has(svg)) charts.set(svg,{hidden:new Set(),pins:new Map(),next:1});
+  const state = charts.get(svg);
+  const series = p.groups.map((g, i) => ({
+      legend: g.legend, sample: isStiff ? {...g,rows:p.stiffness.rows[g.name]} : g,
       color: SPEC_COLORS[i % SPEC_COLORS.length],
       points: isStiff ? ((p.stiffness && p.stiffness.curves[g.name]) || []) : g.curve
     }));
@@ -1067,6 +1047,7 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
 
   // curves, clipped to the plot frame
   series.forEach((ser,i)=>{
+    if (state.hidden.has(i)) return;
     const color = ser.color;
     const d = ser.points.map(([h,f]) => `${X(h).toFixed(1)},${Y(f).toFixed(1)}`).join(' ');
     body += `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2"
@@ -1082,8 +1063,11 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   let ly = m.t + 14;
   series.forEach((ser,i)=>{
     const color = ser.color;
+    s += `<g data-series="${i}" role="button" tabindex="0" aria-pressed="${!state.hidden.has(i)}">
+      <rect x="${legendX-4}" y="${ly-9}" width="115" height="18" rx="3" fill="transparent"/>`;
     s += `<line x1="${legendX}" y1="${ly}" x2="${legendX+24}" y2="${ly}" stroke="${color}" stroke-width="2"/>`;
     s += `<text x="${legendX+30}" y="${ly+4}" font-size="11" fill="#344054">${escapeHtml(ser.legend)}</text>`;
+    s += '</g>';
     ly += 18;
   });
   if (!isStiff){
@@ -1092,6 +1076,147 @@ function drawChart(svg, p, title, xmin, xmax, ymin, ymax, kind='load'){
   }
 
   svg.innerHTML = s;
+  attachProbe(svg, series.filter((_,i)=>!state.hidden.has(i)), X, Y, m.l, m.t, iw, ih, legendX);
+}
+
+function attachProbe(svg, series, X, Y, left, top, width, height, legendX){
+  const stiffnessLabel = !lastP.stiffness ? '刚度（未启用）'
+    : lastP.stiffness.method === 'secant' ? '割线刚度' : '切线刚度';
+  const box = svg.parentElement;
+  const tip = document.createElement('div');
+  tip.className = 'probe';
+  tip.hidden = true;
+  box.append(tip);
+  const guide = document.createElementNS(svg.namespaceURI, 'g');
+  guide.setAttribute('class','probe-guide');
+  svg.append(guide);
+  const candidates = [];
+  for (const line of series){
+    line.points.forEach(([x,y], index) => {
+      const px = X(x), py = Y(y);
+      if (px >= left && px <= left+width && py >= top && py <= top+height)
+        candidates.push({px,py,line,index,key:line.sample.name+":"+index});
+    });
+  }
+  const state = charts.get(svg);
+  const markers = guide.cloneNode(false);
+  svg.insertBefore(markers,guide);
+  const panel = box.querySelector('.pins') || document.createElement('div');
+  panel.className = 'pins';
+  svg.after(panel);
+  const visible = new Map(candidates.map(p=>[p.key,p]));
+  function renderPins(scroll=false){
+    const occupied = [];
+    let labels = '', dots = '', rows = '';
+    for (const [key,pin] of state.pins){
+      const {id,data,color,name} = pin;
+      const point = visible.get(key);
+      if (point){
+        const {px,py} = point;
+        dots += `<circle cx="${px}" cy="${py}" r="4" fill="${color}" stroke="white"/>`;
+        const w = 12 + String(id).length*7;
+        // 在点附近逐圈寻找空位，保留图例区域。拥挤时仍可在表中查看每一行。
+        search: for(let r=18;r<150;r+=23){
+          for(let i=0;i<16;i++){
+            const angle = i*Math.PI/8-Math.PI/2;
+            const x=px+r*Math.cos(angle), y=py+r*Math.sin(angle);
+            if(x-w/2<left || x+w/2>left+width || y<top+10 || y>top+height-10) continue;
+            if(y<top+34+lastP.groups.length*18 && x+w/2>legendX-5 && x-w/2<legendX+115) continue;
+            if(occupied.some(b=>Math.abs(x-b.x)<(w+b.w)/2+3 && Math.abs(y-b.y)<22)) continue;
+            occupied.push({x,y,w});
+            dots += `<path d="M${px} ${py}L${x} ${y}" stroke="${color}" opacity=".65"/>`;
+            labels += `<rect x="${x-w/2}" y="${y-9}" width="${w}" height="18" rx="9" fill="${color}"/>
+              <text x="${x}" y="${y+4}" font-size="11" text-anchor="middle" fill="white">${id}</text>`;
+            break search;
+          }
+        }
+      }
+      rows += `<tr><td style="color:${color}"><b>${id}</b></td><td>${escapeHtml(name)}${point?'':'（未显示）'}</td>`+
+        [data.d,data.h,data.f,data.k,data.work].map(v=>`<td>${v==null?'—':v.toFixed(2)}</td>`).join('')+
+        `<td><button data-remove="${id}" aria-label="移除第${id}点">移除</button></td></tr>`;
+    }
+    markers.innerHTML = dots+labels;
+    panel.hidden = !rows;
+    panel.innerHTML = rows ? `<table><thead><tr><th>编号</th><th>样件</th><th>压缩行程 (mm)</th><th>剩余高度 (mm)</th><th>力值 (N)</th><th>${stiffnessLabel} (N/mm)</th><th>累计吸收功 (J)</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>` : '';
+    if(scroll) panel.scrollTop = panel.scrollHeight;
+  }
+  panel.onclick = e=>{
+    const id = Number(e.target.dataset.remove);
+    if(!id) return;
+    for(const [key,pin] of state.pins) if(pin.id===id) state.pins.delete(key);
+    renderPins();
+  };
+  renderPins();
+  function clear(){
+    tip.hidden = true;
+    guide.replaceChildren();
+  }
+  function nearest(event){
+    const matrix = svg.getScreenCTM();
+    const mouse = new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+    if (mouse.x < left || mouse.x > left+width || mouse.y < top || mouse.y > top+height) return;
+    let best, distance = 12 ** 2;
+    for (const point of candidates){
+      const d = ((mouse.x-point.px)*matrix.a)**2 + ((mouse.y-point.py)*matrix.d)**2;
+      if (d < distance){ best = point; distance = d; }
+    }
+    return best;
+  }
+  function show(point,event){
+    if (!point) return clear();
+    const {px,py,line,index} = point;
+    const data = line.sample.rows[index];
+    guide.innerHTML = `<path d="M${left} ${py}h${width} M${px} ${top}v${height}"
+      stroke="#64748b" stroke-dasharray="4 4" fill="none"/>
+      <circle cx="${px}" cy="${py}" r="5" stroke="white" stroke-width="2" fill="${line.color}"/>`;
+    const fields = [['压缩行程',data.d,'mm'],['剩余高度',data.h,'mm'],['力值',data.f,'N'],
+                    [stiffnessLabel,data.k,'N/mm'],['累计吸收功',data.work,'J']];
+    tip.innerHTML = `<strong style="color:${line.color}">${escapeHtml(line.sample.name)}
+      <span>${state.pins.has(point.key)?'已锁定 #'+state.pins.get(point.key).id:'抽样点'}</span></strong>` +
+      fields.map(([label,value,unit]) => `<div><span>${label}</span><b>${value==null?'—':value.toFixed(2)+' '+unit}</b></div>`).join('');
+    tip.hidden = false;
+    const rect = box.getBoundingClientRect();
+    const x = event.clientX-rect.left, y = event.clientY-rect.top;
+    const maxLeft = box.clientWidth-tip.offsetWidth-4;
+    tip.style.left = Math.max(4, x+16 <= maxLeft ? x+16 : x-16-tip.offsetWidth)+'px';
+    tip.style.top = Math.max(4, Math.min(y-18,svg.clientHeight-tip.offsetHeight+4))+'px';
+  }
+  const legend = e=>e.target.closest('[data-series]');
+  svg.onpointermove = e=>show(!legend(e) && nearest(e),e);
+  svg.onpointerleave = clear;
+  svg.onkeydown = e=>{
+    if(legend(e) && (e.key==='Enter'||e.key===' ')){
+      e.preventDefault();
+      svg.onclick(e);
+    }
+  };
+  svg.onclick = e=>{
+    const item = legend(e);
+    if(item){
+      const i = Number(item.dataset.series);
+      if(state.hidden.has(i)) state.hidden.delete(i);
+      else state.hidden.add(i);
+      redrawCharts();
+      if(e.type==='keydown') svg.querySelectorAll('[data-series]')[i].focus();
+      return;
+    }
+    const point = nearest(e);
+    if(!point || state.pins.has(point.key)) return;
+    const {line,index,key} = point;
+    state.pins.set(key,{id:state.next++,data:line.sample.rows[index],name:line.sample.name,color:line.color});
+    renderPins(true);
+    show(point,e);
+  };
+  svg.oncontextmenu = e=>{
+    if(legend(e) || nearest(e) || e.target.closest('circle,polyline')) return;
+    e.preventDefault();
+    for(const chart of charts.values()){
+      chart.pins.clear();
+      chart.next=1;
+    }
+    redrawCharts();
+  };
+
 }
 
 // init
